@@ -1,6 +1,7 @@
 package templates_test
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/getloopscale/loop-sandbox/internal/templates"
@@ -43,4 +44,15 @@ func containsColon(s string) bool {
 		}
 	}
 	return false
+}
+
+// A description is shown to customers on the Templates screen of the console, so it does
+// not carry the milestone tags the code comments use ("(M18)").
+func TestNoDescriptionCarriesAnInternalMilestoneTag(t *testing.T) {
+	tag := regexp.MustCompile(`\bM\d+\b`)
+	for _, tpl := range templates.Official() {
+		if found := tag.FindString(tpl.Description); found != "" {
+			t.Errorf("template %q: description mentions %q: %s", tpl.Name, found, tpl.Description)
+		}
+	}
 }
