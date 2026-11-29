@@ -100,7 +100,7 @@ func serve() {
 				}
 				go func() {
 					defer func() { _ = conn.Close() }()
-					if serr := agent.ServePTY(conn); serr != nil {
+					if serr := agent.ServePTY(conn, workspaceDir); serr != nil {
 						log.Printf("lsb-agent: pty: %v", serr)
 					}
 				}()
