@@ -10,6 +10,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 )
@@ -19,6 +20,12 @@ import (
 // it to a client error (4xx), not an internal error — without importing any
 // concrete driver (DIP).
 var ErrInvalidRequest = errors.New("invalid runtime request")
+
+// ErrImageNotAllowed is returned by Create for an image the driver does not run:
+// untrusted tenants must not pull arbitrary images onto the node (supply chain
+// and DoS boundary). It wraps ErrInvalidRequest, and the application layer turns
+// it into a message that names the field.
+var ErrImageNotAllowed = fmt.Errorf("%w: image not allowed", ErrInvalidRequest)
 
 // ErrFileNotFound is returned by ReadFile when the path does not exist. The
 // application layer maps it to 404.

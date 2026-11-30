@@ -1635,7 +1635,7 @@ components:
           description: >
             Outbound rules of the sandbox. Capability "network": on a runtime
             without it the request answers 501. Cannot be combined with
-            snapshot or template.
+            snapshot.
         auto_pause_seconds:
           type: integer
           minimum: 10

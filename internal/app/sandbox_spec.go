@@ -62,8 +62,10 @@ func (s *Service) CreateSandboxFromSpec(ctx context.Context, actor Actor, spec S
 		if err := s.validateNetwork(*spec.Network); err != nil {
 			return nil, err
 		}
-		if spec.Snapshot != "" || spec.Template != "" {
-			return nil, &domain.ValidationError{Field: "network", Reason: "cannot be combined with snapshot or template"}
+		// A snapshot restores the sandbox it was taken from, rules included. A
+		// template only names an image, so the rules of the request apply to it.
+		if spec.Snapshot != "" {
+			return nil, &domain.ValidationError{Field: "network", Reason: "cannot be combined with snapshot"}
 		}
 		attrs.network = *spec.Network
 	}

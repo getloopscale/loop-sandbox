@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,5 +112,79 @@ func TestSetSandboxTTLRecordsAnAuditEvent(t *testing.T) {
 
 	if got := aud.last(); got.action != "sandbox.set_ttl" || got.resourceID != sb.ID || got.tenantID != actorA.TenantID {
 		t.Errorf("last audit event = %+v, want sandbox.set_ttl on %s", got, sb.ID)
+	}
+}
+
+// newNetworkService returns a service over a runtime that enforces outbound rules.
+func newNetworkService() *app.Service {
+	return app.NewService(memory.New(), fake.New().EnableNetwork(), clock.Fixed{T: time.Unix(0, 0).UTC()}, &seqIDs{}, &fakeAudit{}, nil, nil)
+}
+
+// A template is a name for an image, so the outbound rules of the request apply
+// to it like to any other sandbox. Refusing the pair made
+// Sandbox.create('python', { allowInternetAccess: false }) fail in the SDK.
+func TestCreateFromSpecAcceptsATemplateWithNetworkRules(t *testing.T) {
+	svc := newNetworkService()
+	policy := runtime.NetworkPolicy{DenyOut: []string{"0.0.0.0/0"}}
+
+	sb, err := svc.CreateSandboxFromSpec(context.Background(), actorA, app.SandboxSpec{Template: "python", Network: &policy})
+
+	if err != nil {
+		t.Fatalf("CreateSandboxFromSpec: %v", err)
+	}
+	if len(sb.NetworkDenyOut) != 1 || sb.NetworkDenyOut[0] != "0.0.0.0/0" {
+		t.Errorf("deny rules of the sandbox = %v, want the rules of the request", sb.NetworkDenyOut)
+	}
+}
+
+func TestCreateFromSpecStillRejectsASnapshotWithNetworkRules(t *testing.T) {
+	svc := newNetworkService()
+	policy := runtime.NetworkPolicy{DenyOut: []string{"0.0.0.0/0"}}
+
+	_, err := svc.CreateSandboxFromSpec(context.Background(), actorA, app.SandboxSpec{Snapshot: "snap_1", Network: &policy})
+
+	var verr *domain.ValidationError
+	if !errors.As(err, &verr) || verr.Field != "network" {
+		t.Errorf("err = %v, want a ValidationError on field network", err)
+	}
+}
+
+func TestDeleteFileRefusesTheWorkspaceRoot(t *testing.T) {
+	svc, _ := newRecordingService()
+	sb, err := svc.CreateSandboxFromSpec(context.Background(), actorA, app.SandboxSpec{})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	err = svc.DeleteFile(context.Background(), actorA, sb.ID, "/workspace")
+
+	var verr *domain.ValidationError
+	if !errors.As(err, &verr) || verr.Field != "path" {
+		t.Errorf("err = %v, want a ValidationError on field path", err)
+	}
+}
+
+// refusingImages is a runtime that runs no image at all.
+type refusingImages struct{ runtime.Driver }
+
+func (refusingImages) Create(context.Context, runtime.CreateRequest) (*runtime.Sandbox, error) {
+	return nil, runtime.ErrImageNotAllowed
+}
+
+// The API answered "invalid argument" for an image outside the catalog, which is
+// what a caller gets for passing a template name in "image".
+func TestCreateWithAnImageTheRuntimeRefusesNamesTheImageAndTheWayOut(t *testing.T) {
+	svc := app.NewService(memory.New(), refusingImages{Driver: fake.New()}, clock.Fixed{T: time.Unix(0, 0).UTC()}, &seqIDs{}, &fakeAudit{}, nil, nil)
+
+	_, err := svc.CreateSandboxFromSpec(context.Background(), actorA, app.SandboxSpec{Image: "python"})
+
+	var verr *domain.ValidationError
+	if !errors.As(err, &verr) || verr.Field != "image" {
+		t.Fatalf("err = %v, want a ValidationError on field image", err)
+	}
+	for _, want := range []string{`"python"`, "template"} {
+		if !strings.Contains(verr.Reason, want) {
+			t.Errorf("reason = %q, want it to mention %s", verr.Reason, want)
+		}
 	}
 }

@@ -55,8 +55,10 @@ const readScript = confineFunc + `confine "$0"
 [ -f "$0" ] || exit 44
 cat -- "$0"`
 
-// deleteScript removes the file or link at $0; a missing path is not an error.
-const deleteScript = confineFunc + confineParent + `rm -f -- "$0"`
+// deleteScript removes the file, the link or the directory at $0, a directory
+// with everything in it; a missing path is not an error. rm never follows a link
+// it is asked to remove, so a link out of the workspace loses only itself.
+const deleteScript = confineFunc + confineParent + `rm -rf -- "$0"`
 
 // statScript prints "<size>/<type>/<octal mode>/<mtime epoch>" for the path in $0.
 // A link is described as the link.

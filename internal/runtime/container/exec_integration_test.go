@@ -93,6 +93,16 @@ func TestExec_file_roundtrip_real(t *testing.T) {
 	if _, err := d.ReadFile(ctx, id, "/workspace/main.py"); err != runtime.ErrFileNotFound {
 		t.Errorf("ReadFile after delete = %v, want ErrFileNotFound", err)
 	}
+	// A directory goes with what is in it.
+	if err := d.WriteFile(ctx, id, "/workspace/d/e/x.txt", strings.NewReader("x")); err != nil {
+		t.Fatalf("WriteFile in a directory: %v", err)
+	}
+	if err := d.DeleteFile(ctx, id, "/workspace/d"); err != nil {
+		t.Fatalf("DeleteFile of a directory: %v", err)
+	}
+	if _, err := d.ReadFile(ctx, id, "/workspace/d/e/x.txt"); err != runtime.ErrFileNotFound {
+		t.Errorf("ReadFile after the delete of the directory = %v, want ErrFileNotFound", err)
+	}
 }
 
 // TestExec_network_is_denied proves deny-all: a network egress attempt from inside
