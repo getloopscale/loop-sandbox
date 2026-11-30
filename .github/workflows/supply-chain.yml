@@ -1,6 +1,6 @@
 name: supply-chain
 
-# Real supply-chain pipeline (M11): build → push to GHCR → vulnerability scan (trivy) →
+# Real supply-chain pipeline (M11): build → push to the registry → vulnerability scan (trivy) →
 # SBOM → keyless signature + SBOM attestation (cosign/sigstore). Runs on develop pushes
 # and on release tags. The image is referenced by IMMUTABLE DIGEST for signing/attesting.
 on:
@@ -17,8 +17,11 @@ concurrency:
   group: supply-chain-${{ github.ref }}
   cancel-in-progress: false
 
+# The registry is ghcr.io, or the company forge when the repository variable FORGE_HOST is
+# set. The forge has no Sigstore OIDC issuer, so a build there is scanned and gets an SBOM
+# but is not signed or attested.
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
+  IMAGE: ${{ vars.FORGE_HOST || 'ghcr.io' }}/${{ github.repository }}
 
 jobs:
   build-scan-sign:
@@ -33,12 +36,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Log in to GHCR
+      - name: Log in to the registry
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: ${{ vars.FORGE_HOST || 'ghcr.io' }}
+          username: ${{ vars.FORGE_HOST && secrets.FORGE_USERNAME || github.actor }}
+          password: ${{ vars.FORGE_HOST && secrets.FORGE_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Image metadata
         id: meta
@@ -78,9 +81,11 @@ jobs:
           output-file: image.sbom.cdx.json
 
       - name: Install cosign
+        if: ${{ !vars.FORGE_HOST }}
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
       - name: Sign image + attest SBOM (keyless)
+        if: ${{ !vars.FORGE_HOST }}
         run: |
           cosign sign --yes "${IMAGE}@${DIGEST}"
           cosign attest --yes --predicate image.sbom.cdx.json \
@@ -89,7 +94,9 @@ jobs:
           IMAGE: ${{ env.IMAGE }}
           DIGEST: ${{ steps.build.outputs.digest }}
 
+      # The forge does not accept the v4 artifact protocol.
       - name: Upload SBOM artifact
+        if: ${{ !vars.FORGE_HOST }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: image-sbom
