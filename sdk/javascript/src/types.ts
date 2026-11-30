@@ -61,7 +61,7 @@ export interface CreateSandboxOptions {
    *  sandbox receive them as environment variables. */
   secrets?: string[];
   /** Outbound rules. Needs the capability "network". Cannot be combined with
-   *  template or snapshot. */
+   *  snapshot. */
   network?: NetworkPolicy;
   /** Id of a registered template to provision from. Cannot be combined with gpu. */
   template?: string;

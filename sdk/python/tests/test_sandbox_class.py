@@ -319,3 +319,14 @@ def test_files_remove_of_a_missing_file_raises_file_not_found(api):
 
     with pytest.raises(FileNotFoundException):
         sandbox.files.remove("b.txt")
+
+
+def test_commands_list_leaves_out_the_commands_that_ended(api):
+    sandbox = created(api)
+    running = {"pid": 7, "cmd": ["/bin/sh", "-c", "sleep 300"], "started_at": "2026-11-28T10:00:00Z", "running": True, "exit_code": None}
+    killed = {"pid": 8, "cmd": ["/bin/sh", "-c", "sleep 60"], "started_at": "2026-11-28T10:00:01Z", "running": False, "exit_code": 137}
+    api.answer(200, {"processes": [running, killed]})
+
+    listed = sandbox.commands.list()
+
+    assert [(p.pid, p.cmd, p.args) for p in listed] == [(7, "/bin/sh", ["-c", "sleep 300"])]

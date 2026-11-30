@@ -219,6 +219,16 @@ describe('sandbox.commands', () => {
     return { sandbox: await Sandbox.create(conn(fetch)), calls };
   }
 
+  it('lists the commands that are running, and leaves out the ones that ended', async () => {
+    const running = { pid: 7, cmd: ['/bin/sh', '-c', 'sleep 300'], started_at: '2026-11-28T10:00:00Z', running: true, exit_code: null };
+    const killed = { pid: 8, cmd: ['/bin/sh', '-c', 'sleep 60'], started_at: '2026-11-28T10:00:01Z', running: false, exit_code: 137 };
+    const { sandbox } = await created([json(200, { processes: [running, killed] })]);
+
+    const listed = await sandbox.commands.list();
+
+    expect(listed).toEqual([{ pid: 7, cmd: '/bin/sh', args: ['-c', 'sleep 300'] }]);
+  });
+
   it('runs a command line through the shell', async () => {
     const { sandbox, calls } = await created([json(200, { exit_code: 0, stdout: 'hi\n', stderr: '' })]);
 
