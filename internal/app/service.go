@@ -329,7 +329,8 @@ func (s *Service) ReadFile(ctx context.Context, actor Actor, sandboxID, filePath
 	return rc, nil
 }
 
-// DeleteFile validates the path and removes it from the actor's sandbox.
+// DeleteFile validates the path and removes the file, or the directory with its
+// content, from the actor's sandbox.
 func (s *Service) DeleteFile(ctx context.Context, actor Actor, sandboxID, filePath string) error {
 	if _, err := s.useSandbox(ctx, actor, sandboxID); err != nil {
 		return err
@@ -337,6 +338,11 @@ func (s *Service) DeleteFile(ctx context.Context, actor Actor, sandboxID, filePa
 	clean, err := domain.ValidateSandboxPath(filePath)
 	if err != nil {
 		return err
+	}
+	// A delete removes a directory with everything in it, so the one directory
+	// every sandbox needs is refused here, in one place for every runtime.
+	if domain.IsWorkspaceRoot(clean) {
+		return &domain.ValidationError{Field: "path", Reason: "the workspace directory itself cannot be deleted; delete what is in it"}
 	}
 	if err := s.driver.DeleteFile(ctx, runtime.SandboxID(sandboxID), clean); err != nil {
 		return s.mapRuntimeErr(err)
@@ -482,7 +488,12 @@ func (s *Service) createSandbox(ctx context.Context, actor Actor, image, rootfsI
 		if delErr := s.repo.Delete(ctx, actor.TenantID, sb.ID); delErr != nil {
 			return nil, fmt.Errorf("driver create failed (%w); compensating delete also failed: %v", err, delErr)
 		}
-		// A policy/validation refusal (e.g. disallowed image) is a client error.
+		// The caller picked the image, so the refusal names it and says what to
+		// send in its place.
+		if errors.Is(err, runtime.ErrImageNotAllowed) {
+			return nil, &domain.ValidationError{Field: "image", Reason: fmt.Sprintf("%q is not an image this deployment runs; send the name of a template in \"template\" (GET /v1/templates lists them) or the image of one", image)}
+		}
+		// Any other policy/validation refusal of the runtime is a client error too.
 		if errors.Is(err, runtime.ErrInvalidRequest) {
 			return nil, fmt.Errorf("%w: %v", domain.ErrInvalidArgument, err)
 		}

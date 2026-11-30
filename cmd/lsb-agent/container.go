@@ -52,7 +52,7 @@ func serveUnix(args []string) {
 	ptySocket := filepath.Join(filepath.Dir(*socket), filepath.Base(agentproto.ContainerPTYSocket))
 	_ = os.Remove(ptySocket)
 	if ptyL, perr := net.Listen("unix", ptySocket); perr == nil {
-		go acceptLoop(ptyL, "pty", func(conn net.Conn) error { return agent.ServePTY(conn) })
+		go acceptLoop(ptyL, "pty", func(conn net.Conn) error { return agent.ServePTY(conn, workspaceDir) })
 	} else {
 		log.Printf("lsb-agent: pty listen on %s: %v", ptySocket, perr)
 	}

@@ -369,8 +369,12 @@ class Commands:
         return CommandHandle(self._handle, self._handle.get_process(pid), on_stdout, on_stderr)
 
     def list(self) -> list[ProcessInfo]:
-        """The background commands of the sandbox, running or ended."""
-        return [ProcessInfo(p.pid, p.cmd[0] if p.cmd else "", list(p.cmd[1:])) for p in self._handle.list_processes()]
+        """The background commands that are running. One that ended or was killed is not listed."""
+        return [
+            ProcessInfo(p.pid, p.cmd[0] if p.cmd else "", list(p.cmd[1:]))
+            for p in self._handle.list_processes()
+            if p.running
+        ]
 
     def kill(self, pid: int) -> bool:
         """Kill a background command. False when no command has that pid."""

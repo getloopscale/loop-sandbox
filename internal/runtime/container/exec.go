@@ -180,7 +180,8 @@ func (d *Driver) ReadFile(ctx context.Context, id runtime.SandboxID, filePath st
 	return io.NopCloser(bytes.NewReader(res.Stdout)), nil
 }
 
-// DeleteFile removes path inside the container. A missing path is not an error.
+// DeleteFile removes path inside the container, a directory with its content.
+// A missing path is not an error.
 func (d *Driver) DeleteFile(ctx context.Context, id runtime.SandboxID, filePath string) error {
 	_, err := d.runFileScript(ctx, id, "delete", deleteScript, filePath)
 	return err

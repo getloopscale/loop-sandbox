@@ -76,7 +76,7 @@ func TestCreateWithInvalidNetworkRulesIs400AndCreatesNothing(t *testing.T) {
 	for name, body := range map[string]string{
 		"host name in deny_out": `{"image":"busybox:latest","network":{"deny_out":["example.com"]}}`,
 		"malformed CIDR":        `{"image":"busybox:latest","network":{"allow_out":["10.0.0.0/99"]}}`,
-		"with a template":       `{"template":"python","network":{"deny_out":["0.0.0.0/0"]}}`,
+		"with a snapshot":       `{"snapshot":"snap_1","network":{"deny_out":["0.0.0.0/0"]}}`,
 	} {
 		if rec := post(srv, "key-a", body); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: status = %d, want 400: %s", name, rec.Code, rec.Body.String())

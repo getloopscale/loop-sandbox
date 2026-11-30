@@ -153,6 +153,23 @@ func TestAgent_delete_missing_is_idempotent(t *testing.T) {
 	}
 }
 
+// A delete of a directory answered an error ("directory not empty"), which the API
+// turned into a 500.
+func TestAgent_delete_removes_a_directory_with_its_content(t *testing.T) {
+	conn := serveConn(t, t.TempDir())
+	if r := roundTrip(t, conn, &agentproto.Request{Op: agentproto.OpWrite, Path: "/workspace/d/e/x.txt", Data: []byte("x")}); r.Err != "" {
+		t.Fatalf("write: %s", r.Err)
+	}
+
+	if r := roundTrip(t, conn, &agentproto.Request{Op: agentproto.OpDelete, Path: "/workspace/d"}); r.Err != "" {
+		t.Fatalf("delete of a directory: %s", r.Err)
+	}
+
+	if r := roundTrip(t, conn, &agentproto.Request{Op: agentproto.OpList, Path: "/workspace"}); len(r.Entries) != 0 {
+		t.Errorf("workspace after the delete = %+v, want it empty", r.Entries)
+	}
+}
+
 func TestAgent_unknown_op(t *testing.T) {
 	conn := serveConn(t, t.TempDir())
 	if r := roundTrip(t, conn, &agentproto.Request{Op: agentproto.Op("bogus")}); r.Err == "" {

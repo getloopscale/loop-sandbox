@@ -17,14 +17,19 @@ import (
 // ServePTY spawns an interactive shell under a PTY and pumps it over conn. It runs
 // inside the guest and blocks until either side closes.
 //
+// The shell starts in workDir, the sandbox workspace, the same directory an exec
+// without a working directory runs in. Without it the shell inherited the agent's
+// own directory, the filesystem root.
+//
 // Output goes to the client as raw bytes. Input arrives framed (agentproto PTY
 // frames): data frames are written to the terminal and resize frames change its
 // window size.
-func ServePTY(conn io.ReadWriteCloser) error {
+func ServePTY(conn io.ReadWriteCloser, workDir string) error {
 	cmd := exec.Command("/bin/sh") //nolint:gosec // interactive shell inside the isolated guest
+	cmd.Dir = workDir
 	f, err := pty.Start(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("start the terminal shell in %s: %w", workDir, err)
 	}
 	defer func() {
 		_ = f.Close()

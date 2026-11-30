@@ -196,7 +196,7 @@ class LoopSandbox:
         processes of the sandbox receive as environment variables.
 
         network is the sandbox's outbound rules. It needs the capability
-        "network" and cannot be combined with template or snapshot.
+        "network" and cannot be combined with snapshot.
 
         With idempotency_key, the same key and arguments replay the first result
         instead of creating a second sandbox.

@@ -82,6 +82,12 @@ All notable changes to this project are recorded in this file. The format follow
 - The SBOM files kept in the repository (`sbom/` and `docs/supply-chain/sbom.cdx.json`). They listed a dependency the module no longer has. `make sbom` generates them, and the `supply-chain` workflow attaches one to each published image.
 
 ### Fixed
+- `POST /v1/sandboxes` accepts `network` together with a template. It was refused, so `Sandbox.create('python', { allowInternetAccess: false })` failed. A sandbox restored from a snapshot still cannot take a network policy (#32).
+- `DELETE /v1/sandboxes/{id}/files` on a directory removes it and what is under it. It answered 500. Deleting `/workspace` itself answers 400 (#32).
+- A relative file path and an image outside the catalog answered 400 "invalid argument". The answer names the field: `path` must be absolute under `/workspace`, and a template name belongs in `template` (#32).
+- TypeScript and Python SDKs: `commands.list()` of `Sandbox` returns only the running commands. A command stayed in the list after it exited or was killed (#32).
+- The description of the `browser` template no longer ends with an internal milestone tag (#31).
+- The terminal of a sandbox starts in `/workspace`, where an exec without a working directory already runs. It started in the filesystem root (#30).
 - `container` driver: a sandbox starts on a host that runs other processes as the sandbox's user, such as a node shared with pods. The sandbox carried an `nproc` ulimit, which the kernel counts over every thread of that user on the whole host, so past 256 of them the agent could not be executed and the sandbox exited at once. The limit is gone; the pids limit of the container's cgroup still bounds its processes. (#21)
 - `container` driver: `pip install <package>` with no option now works in a sandbox, and a package with native code loads. The sandbox user had no writable home, so pip had nowhere to install, and `/workspace` was mounted without `exec`, so a library such as numpy could not be loaded from it. `HOME` is now `/workspace`. (#20)
 

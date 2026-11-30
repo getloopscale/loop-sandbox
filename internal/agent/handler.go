@@ -238,7 +238,8 @@ func (h *Handler) delete(req *agentproto.Request) *agentproto.Response {
 	if err != nil {
 		return &agentproto.Response{Err: err.Error()}
 	}
-	if err := os.Remove(local); err != nil && !os.IsNotExist(err) {
+	// RemoveAll removes a directory with its content and reports a missing path as success.
+	if err := os.RemoveAll(local); err != nil {
 		return &agentproto.Response{Err: err.Error()}
 	}
 	return &agentproto.Response{}

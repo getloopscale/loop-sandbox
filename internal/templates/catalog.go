@@ -21,7 +21,7 @@ func Official() []Template {
 		{Name: "node", Image: "node:20-slim", Description: "Node.js 20 runtime (slim)."},
 		// M17 official starters — purpose-built envs an agent provisions in one call.
 		{Name: "python-data", Image: "jupyter/scipy-notebook:latest", Description: "Python data stack (numpy, pandas, scipy, matplotlib) for data-analysis agents."},
-		{Name: "browser", Image: "browserless/chrome:latest", Description: "Headless Chromium for browser/computer-use agents (M18)."},
+		{Name: "browser", Image: "browserless/chrome:latest", Description: "Headless Chromium for browser and computer-use agents."},
 		// Built by this repository (templates/Dockerfile, published by the templates
 		// workflow). The names are the ones of the e2b templates, so a script that
 		// creates a sandbox from one of them keeps its argument.

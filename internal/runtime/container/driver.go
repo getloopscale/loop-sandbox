@@ -19,11 +19,9 @@ import (
 // namePrefix is the container name prefix for managed sandboxes.
 const namePrefix = "lsb-sbx-"
 
-// ErrImageNotAllowed is returned when a create request names an image outside the
-// driver's allow-list. Untrusted tenants must not pull arbitrary images onto the
-// node (supply-chain + DoS boundary). It wraps runtime.ErrInvalidRequest so the
-// application layer maps it to a client error (4xx), not a 500.
-var ErrImageNotAllowed = fmt.Errorf("%w: image not allowed", runtime.ErrInvalidRequest)
+// ErrImageNotAllowed is runtime.ErrImageNotAllowed, kept under this name for the
+// callers and tests of this package.
+var ErrImageNotAllowed = runtime.ErrImageNotAllowed
 
 // ErrHostNotHardened is returned when the Docker daemon's default seccomp profile
 // is disabled — the driver fails closed rather than run untrusted code unconfined.

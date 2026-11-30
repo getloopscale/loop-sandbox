@@ -367,10 +367,11 @@ export class SandboxCommands {
     return this.follow(await this.handle.processes.get(pid, opts.signal), opts);
   }
 
-  /** The background commands of the sandbox, running or ended. */
+  /** The background commands that are running. One that ended or was killed is
+   *  not listed; sandbox.processes of the LoopSandbox client lists those too. */
   async list(): Promise<ProcessInfo[]> {
     const processes = await this.handle.processes.list();
-    return processes.map((p) => ({ pid: p.pid, cmd: p.cmd[0] ?? '', args: p.cmd.slice(1) }));
+    return processes.filter((p) => p.running).map((p) => ({ pid: p.pid, cmd: p.cmd[0] ?? '', args: p.cmd.slice(1) }));
   }
 
   /** Kills a background command. False when no command has that pid. */

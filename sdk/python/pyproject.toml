@@ -1,6 +1,6 @@
 [project]
 name = "loopsandbox"
-version = "0.1.0"
+version = "0.1.1"
 description = "Python SDK for LoopScale code sandboxes: run untrusted code in an isolated sandbox."
 readme = "README.md"
 keywords = ["sandbox", "code-interpreter", "loopscale", "ai-agents", "e2b"]
