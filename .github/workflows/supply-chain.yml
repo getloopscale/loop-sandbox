@@ -62,11 +62,31 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+      # On the forge the action cannot install Trivy itself: its setup checks out a
+      # repository on github.com with the job token, and github.com refuses a forge token.
+      # The binary is installed here instead, at the version the action defaults to, and
+      # verified against the checksum published with that release.
+      - name: Install Trivy (forge)
+        if: ${{ vars.FORGE_HOST }}
+        env:
+          TRIVY_VERSION: "0.70.0"
+          TRIVY_SHA256: 8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9
+        run: |
+          set -euo pipefail
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/trivy-bin"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/trivy-bin" trivy
+          echo "${RUNNER_TEMP}/trivy-bin" >> "${GITHUB_PATH}"
+
       # Scan the pushed image by digest. .trivyignore documents accepted CVEs; any OTHER
       # HIGH/CRITICAL fails the build (exit-code 1).
       - name: Vulnerability scan (trivy)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          skip-setup-trivy: ${{ vars.FORGE_HOST != '' }}
           image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           scanners: vuln
           severity: HIGH,CRITICAL
