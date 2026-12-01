@@ -99,6 +99,9 @@ jobs:
           image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           format: cyclonedx-json
           output-file: image.sbom.cdx.json
+          # The action uploads the SBOM with the v4 artifact protocol, which the forge
+          # does not accept; there the file stays in the job only.
+          upload-artifact: ${{ !vars.FORGE_HOST }}
 
       - name: Install cosign
         if: ${{ !vars.FORGE_HOST }}
