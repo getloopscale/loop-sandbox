@@ -99,6 +99,10 @@ func (d *Driver) runExec(ctx context.Context, id runtime.SandboxID, req runtime.
 	if errdefs.IsNotFound(err) {
 		return 0, runtime.ErrSandboxNotFound
 	}
+	// The daemon answers 409 to an exec in a container that is not running (#22).
+	if errdefs.IsConflict(err) {
+		return 0, fmt.Errorf("%w: %v", runtime.ErrSandboxNotRunning, err)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("exec create: %w", err)
 	}

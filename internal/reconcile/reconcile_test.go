@@ -14,6 +14,7 @@ import (
 	"github.com/getloopscale/loop-sandbox/internal/persistence/memory"
 	"github.com/getloopscale/loop-sandbox/internal/queue"
 	"github.com/getloopscale/loop-sandbox/internal/reconcile"
+	"github.com/getloopscale/loop-sandbox/internal/runtime"
 	"github.com/getloopscale/loop-sandbox/internal/runtime/fake"
 )
 
@@ -121,5 +122,72 @@ func TestHandleJob_spares_extended_sandbox(t *testing.T) {
 	}
 	if _, err := repo.Get(ctx, "t", "sb"); err != nil {
 		t.Errorf("extended sandbox was wrongly destroyed: %v", err)
+	}
+}
+
+// orphanDriver is the fake driver plus a fixed answer to ListOrphans, and a record of what
+// the reconciler destroyed.
+type orphanDriver struct {
+	*fake.Driver
+	orphans   []runtime.Sandbox
+	destroyed []runtime.SandboxID
+}
+
+func (d *orphanDriver) ListOrphans(context.Context) ([]runtime.Sandbox, error) { return d.orphans, nil }
+
+func (d *orphanDriver) Destroy(ctx context.Context, id runtime.SandboxID) error {
+	d.destroyed = append(d.destroyed, id)
+	return d.Driver.Destroy(ctx, id)
+}
+
+func saveRunning(t *testing.T, repo *memory.Store, id, tenant string, t0 time.Time) {
+	t.Helper()
+	sb, err := domain.NewSandbox(id, tenant, "", time.Hour, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.TransitionTo(domain.StateRunning, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Save(context.Background(), sb); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// #22: a sandbox whose container exited stayed "running" for good, because the orphan pass
+// skipped every sandbox that had a record. A running record whose container is no longer
+// running is now torn down like an expired sandbox, and audited.
+func TestReconcileOrphans_tears_down_a_running_sandbox_whose_container_exited(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Unix(1000, 0).UTC()
+	repo := memory.New()
+	saveRunning(t, repo, "sb-dead", "tenant-a", t0)
+	saveRunning(t, repo, "sb-live", "tenant-a", t0)
+	drv := &orphanDriver{Driver: fake.New(), orphans: []runtime.Sandbox{
+		{ID: "sb-dead", TenantID: "tenant-a", State: runtime.StateDestroyed},
+		{ID: "sb-live", TenantID: "tenant-a", State: runtime.StateRunning},
+	}}
+	aud := &fakeAudit{}
+	rec := reconcile.New(repo, drv, aud, clock.Fixed{T: t0.Add(time.Minute)}, quiet())
+
+	n, err := rec.ReconcileOrphans(ctx)
+
+	if err != nil {
+		t.Fatalf("ReconcileOrphans: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("reaped %d, want 1", n)
+	}
+	if _, err := repo.Get(ctx, "tenant-a", "sb-dead"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("the sandbox whose container exited is still recorded: %v", err)
+	}
+	if _, err := repo.Get(ctx, "tenant-a", "sb-live"); err != nil {
+		t.Errorf("the live sandbox was touched: %v", err)
+	}
+	if len(drv.destroyed) != 1 || drv.destroyed[0] != "sb-dead" {
+		t.Errorf("destroyed %v, want [sb-dead]", drv.destroyed)
+	}
+	if len(aud.actions) != 1 || aud.actions[0] != "sandbox.exited" {
+		t.Errorf("audit = %v, want [sandbox.exited]", aud.actions)
 	}
 }

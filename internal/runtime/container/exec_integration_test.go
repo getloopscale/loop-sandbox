@@ -233,3 +233,36 @@ func TestExecStreamTimeoutIsATimeoutError(t *testing.T) {
 		t.Errorf("ExecStream err = %v, want ErrTimeout", err)
 	}
 }
+
+// #22: once the sandbox's container is gone (exited, OOM-killed, docker kill), an exec is a
+// typed "not running" error, which the API answers with 409, and not an untyped one that
+// became 500 internal_error.
+func TestExec_after_the_container_was_killed_is_not_running(t *testing.T) {
+	d, cli := newDriver(t)
+	ctx := context.Background()
+	id := uid("killed")
+	t.Cleanup(func() { _ = d.Destroy(ctx, id) })
+	if _, err := d.Create(ctx, runtime.CreateRequest{SandboxID: id, TenantID: "t", Image: testImage}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := cli.ContainerKill(ctx, containerName(id), "KILL"); err != nil {
+		t.Fatalf("ContainerKill: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		info, err := cli.ContainerInspect(ctx, containerName(id))
+		if err == nil && !info.State.Running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("container still running 10s after the kill")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	_, err := d.Exec(ctx, id, runtime.ExecRequest{Cmd: []string{"true"}})
+
+	if !errors.Is(err, runtime.ErrSandboxNotRunning) {
+		t.Fatalf("Exec after the kill = %v, want ErrSandboxNotRunning", err)
+	}
+}

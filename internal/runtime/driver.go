@@ -186,6 +186,10 @@ var ErrFileExists = errors.New("file exists")
 // at the runtime. The application layer maps it to 404.
 var ErrSandboxNotFound = errors.New("sandbox not found at runtime")
 
+// ErrSandboxNotRunning is returned by exec when the sandbox exists but its container is not
+// running: it exited or was killed after Create (#22).
+var ErrSandboxNotRunning = errors.New("sandbox is not running")
+
 // ErrTimeout is returned by Exec when the command exceeds its timeout. The
 // application layer maps it to 504.
 var ErrTimeout = errors.New("exec timed out")
