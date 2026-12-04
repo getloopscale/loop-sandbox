@@ -378,7 +378,7 @@ func (s *Service) mapRuntimeErr(err error) error {
 		return fmt.Errorf("%w: %v", domain.ErrTimeout, err)
 	case errors.Is(err, runtime.ErrFileExists):
 		return fmt.Errorf("%w: %v", domain.ErrAlreadyExists, err)
-	case errors.Is(err, runtime.ErrVolumeConflict):
+	case errors.Is(err, runtime.ErrVolumeConflict), errors.Is(err, runtime.ErrSandboxNotRunning):
 		return fmt.Errorf("%w: %v", domain.ErrInvalidTransition, err)
 	default:
 		return err
