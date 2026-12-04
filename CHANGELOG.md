@@ -82,6 +82,7 @@ All notable changes to this project are recorded in this file. The format follow
 - The SBOM files kept in the repository (`sbom/` and `docs/supply-chain/sbom.cdx.json`). They listed a dependency the module no longer has. `make sbom` generates them, and the `supply-chain` workflow attaches one to each published image.
 
 ### Fixed
+- A sandbox whose container exited or was killed after it started no longer stays `running` for good: the reconciler tears it down like an expired sandbox and records `sandbox.exited` in the audit log, and an exec in it meanwhile answers 409 `conflict` instead of 500 `internal_error` (#22).
 - `POST /v1/sandboxes` accepts `network` together with a template. It was refused, so `Sandbox.create('python', { allowInternetAccess: false })` failed. A sandbox restored from a snapshot still cannot take a network policy (#32).
 - `DELETE /v1/sandboxes/{id}/files` on a directory removes it and what is under it. It answered 500. Deleting `/workspace` itself answers 400 (#32).
 - A relative file path and an image outside the catalog answered 400 "invalid argument". The answer names the field: `path` must be absolute under `/workspace`, and a template name belongs in `template` (#32).
