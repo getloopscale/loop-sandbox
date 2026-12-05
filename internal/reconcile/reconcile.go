@@ -121,8 +121,19 @@ func (r *Reconciler) ReconcileOrphans(ctx context.Context) (int, error) {
 			r.log.Warn("reconcile: runtime sandbox without tenant label — skipping (fail-safe)", "sandbox", o.ID)
 			continue
 		}
-		if _, err := r.repo.Get(ctx, o.TenantID, string(o.ID)); err == nil {
-			continue // has a live record — not an orphan
+		if sb, err := r.repo.Get(ctx, o.TenantID, string(o.ID)); err == nil {
+			// A recorded sandbox is not an orphan, unless its record says running and its
+			// container ended: it exited or was killed, and nothing else would notice (#22).
+			// It is torn down like an expired sandbox, so callers get 404 instead of a 500.
+			// The driver reports destroyed only for a container that really ended, never for
+			// one being created, paused or removed: the listing is older than the record
+			// read here, and such a sandbox is live or already being destroyed by the API.
+			if sb.State == domain.StateRunning && o.State == runtime.StateDestroyed {
+				if r.tearDownExited(ctx, sb) {
+					reaped++
+				}
+			}
+			continue
 		}
 		if err := r.driver.Destroy(ctx, o.ID); err != nil {
 			r.log.Error("reconcile: orphan destroy failed", "sandbox", o.ID, "error", err)
@@ -131,6 +142,22 @@ func (r *Reconciler) ReconcileOrphans(ctx context.Context) (int, error) {
 		reaped++
 	}
 	return reaped, nil
+}
+
+// tearDownExited removes the runtime resources and the record of a sandbox whose container
+// is no longer running, and reports whether it did.
+func (r *Reconciler) tearDownExited(ctx context.Context, sb *domain.Sandbox) bool {
+	if err := r.driver.Destroy(ctx, runtime.SandboxID(sb.ID)); err != nil {
+		r.log.Error("reconcile: destroy of an exited sandbox failed", "sandbox", sb.ID, "error", err)
+		return false
+	}
+	if err := r.repo.Delete(ctx, sb.TenantID, sb.ID); err != nil {
+		r.log.Error("reconcile: delete of an exited sandbox failed", "sandbox", sb.ID, "error", err)
+		return false
+	}
+	r.log.Warn("reconcile: tore down a running sandbox whose container exited", "sandbox", sb.ID)
+	r.audit.Record(sb.TenantID, "system:reconciler", "sandbox.exited", "sandbox", sb.ID, "", r.clock.Now())
+	return true
 }
 
 // RunProducer enqueues expired-destroy jobs on interval until ctx is cancelled.

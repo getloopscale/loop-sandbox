@@ -19,11 +19,9 @@ import (
 // namePrefix is the container name prefix for managed sandboxes.
 const namePrefix = "lsb-sbx-"
 
-// ErrImageNotAllowed is returned when a create request names an image outside the
-// driver's allow-list. Untrusted tenants must not pull arbitrary images onto the
-// node (supply-chain + DoS boundary). It wraps runtime.ErrInvalidRequest so the
-// application layer maps it to a client error (4xx), not a 500.
-var ErrImageNotAllowed = fmt.Errorf("%w: image not allowed", runtime.ErrInvalidRequest)
+// ErrImageNotAllowed is runtime.ErrImageNotAllowed, kept under this name for the
+// callers and tests of this package.
+var ErrImageNotAllowed = runtime.ErrImageNotAllowed
 
 // ErrHostNotHardened is returned when the Docker daemon's default seccomp profile
 // is disabled — the driver fails closed rather than run untrusted code unconfined.
@@ -46,6 +44,7 @@ type Driver struct {
 	allowed      map[string]bool // image allow-list (defaultImage always permitted)
 	agentVolume  string          // volume holding lsb-agent; "" when sandboxes run without the agent
 	instance     string          // the deployment this driver belongs to; "" when not set
+	networkDNS   []string        // resolvers of a sandbox; empty when sandboxes have no network
 }
 
 var _ runtime.InstanceScoped = (*Driver)(nil)
@@ -102,6 +101,15 @@ func NewFromEnv(defaultImage string, allowedImages ...string) (*Driver, error) {
 			return nil, fmt.Errorf("%s=%s: %w", AgentBinEnv, bin, err)
 		}
 	}
+	if v := os.Getenv(NetworkEnv); v != "" {
+		var dns []string
+		if v != "on" {
+			dns = strings.Split(v, ",")
+		}
+		if err := d.EnableNetwork(dns...); err != nil {
+			return nil, fmt.Errorf("%s=%s: %w", NetworkEnv, v, err)
+		}
+	}
 	return d, nil
 }
 
@@ -149,26 +157,42 @@ func (d *Driver) Create(ctx context.Context, req runtime.CreateRequest) (*runtim
 	if err := d.ensureImage(ctx, img); err != nil {
 		return nil, err
 	}
+	guardID := ""
+	if d.networked(req) {
+		id, err := d.startGuard(ctx, req, d.defaultImage)
+		if err != nil {
+			return nil, err
+		}
+		guardID = id
+	}
+	// Cleanup with a cancel-immune context so teardown survives a cancelled create.
+	dropGuard := func() {
+		if guardID != "" {
+			_ = d.removeGuard(context.WithoutCancel(ctx), req.SandboxID)
+		}
+	}
 	cfg, host := hardenedConfig(Spec{
-		SandboxID:       string(req.SandboxID),
-		TenantID:        req.TenantID,
-		Image:           img,
-		Runtime:         req.OCIRuntime,
-		AppArmorProfile: d.apparmor,
-		CPUNanos:        req.CPUNanos,
-		MemoryBytes:     req.MemoryBytes,
-		PidsLimit:       req.PidsLimit,
-		GPU:             req.GPU,
-		AgentVolume:     d.agentVolume,
-		Instance:        d.instance,
+		NetworkContainer: guardID,
+		SandboxID:        string(req.SandboxID),
+		TenantID:         req.TenantID,
+		Image:            img,
+		Runtime:          req.OCIRuntime,
+		AppArmorProfile:  d.apparmor,
+		CPUNanos:         req.CPUNanos,
+		MemoryBytes:      req.MemoryBytes,
+		PidsLimit:        req.PidsLimit,
+		GPU:              req.GPU,
+		AgentVolume:      d.agentVolume,
+		Instance:         d.instance,
 	})
 	created, err := d.cli.ContainerCreate(ctx, cfg, host, nil, nil, containerName(req.SandboxID))
 	if err != nil {
+		dropGuard()
 		return nil, fmt.Errorf("container create: %w", err)
 	}
 	if err := d.cli.ContainerStart(ctx, created.ID, container.StartOptions{}); err != nil {
-		// Cleanup with a cancel-immune context so teardown survives a cancelled create.
 		_ = d.cli.ContainerRemove(context.WithoutCancel(ctx), created.ID, container.RemoveOptions{Force: true})
+		dropGuard()
 		return nil, fmt.Errorf("container start: %w", err)
 	}
 	return &runtime.Sandbox{ID: req.SandboxID, State: runtime.StateRunning}, nil
@@ -194,13 +218,31 @@ func (d *Driver) Inspect(ctx context.Context, id runtime.SandboxID) (*runtime.Sa
 }
 
 // Destroy stops and removes the container. It is idempotent: an unknown container
-// is not an error (desired end state reached).
+// is not an error (desired end state reached), and neither is a container another
+// destroy of the same sandbox is already removing.
 func (d *Driver) Destroy(ctx context.Context, id runtime.SandboxID) error {
-	err := d.cli.ContainerRemove(ctx, containerName(id), container.RemoveOptions{Force: true})
-	if err == nil || errdefs.IsNotFound(err) {
+	// The sandbox goes first: the guard is what keeps its network closed.
+	if err := d.removeContainer(ctx, containerName(id)); err != nil {
+		return fmt.Errorf("container remove: %w", err)
+	}
+	return d.removeGuard(ctx, id)
+}
+
+// removeContainer force-removes a container. A container that does not exist, or
+// that the daemon is already removing for another caller, ends up gone without
+// this call, so neither is an error.
+func (d *Driver) removeContainer(ctx context.Context, name string) error {
+	err := d.cli.ContainerRemove(ctx, name, container.RemoveOptions{Force: true})
+	if err == nil || errdefs.IsNotFound(err) || removalInProgress(err) {
 		return nil
 	}
-	return fmt.Errorf("container remove: %w", err)
+	return err
+}
+
+// removalInProgress reports the daemon's conflict for a container that another
+// request is already removing.
+func removalInProgress(err error) bool {
+	return errdefs.IsConflict(err) && strings.Contains(err.Error(), "is already in progress")
 }
 
 // ListOrphans returns managed sandbox containers still present on the node — used
@@ -217,16 +259,43 @@ func (d *Driver) ListOrphans(ctx context.Context) ([]runtime.Sandbox, error) {
 	if err != nil {
 		return nil, fmt.Errorf("container list: %w", err)
 	}
+	return orphansFrom(list), nil
+}
+
+// orphansFrom turns the managed containers into one entry per sandbox. A sandbox
+// with a network has two containers; its state is the sandbox container's.
+//
+// Only a sandbox container that really ended is reported as destroyed, because
+// the reconciler tears down a recorded running sandbox in that state. A container
+// being created, paused, restarted or removed is pending: it is live, or an API
+// call is already taking it down. So is a guard whose sandbox container is not
+// there, which is what a create shows before the sandbox container exists and a
+// destroy shows between its two removals. A guard with no record is still reaped,
+// since the reconciler destroys an unrecorded sandbox in any state.
+func orphansFrom(list []container.Summary) []runtime.Sandbox {
 	out := make([]runtime.Sandbox, 0, len(list))
+	index := map[runtime.SandboxID]int{}
 	for _, c := range list {
 		id := runtime.SandboxID(c.Labels[LabelSandboxID])
-		state := runtime.StateRunning
-		if c.State != "running" {
+		guard := c.Labels[LabelRole] == roleNetguard
+		state := runtime.StatePending
+		switch {
+		case guard:
+		case c.State == "running":
+			state = runtime.StateRunning
+		case c.State == "exited" || c.State == "dead":
 			state = runtime.StateDestroyed
 		}
+		if i, seen := index[id]; seen {
+			if !guard {
+				out[i].State = state
+			}
+			continue
+		}
+		index[id] = len(out)
 		out = append(out, runtime.Sandbox{ID: id, TenantID: c.Labels[LabelTenantID], State: state})
 	}
-	return out, nil
+	return out
 }
 
 // ensureImage pulls the image if it is not already present locally.

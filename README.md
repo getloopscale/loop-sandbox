@@ -49,6 +49,7 @@ deployment supports, and a route outside that list answers 501. The table is the
 | `metrics` (CPU and memory per sandbox) | yes | yes |
 | `sessions` (code interpreter) | yes, with `LOOPSANDBOX_AGENT_BIN` | yes |
 | `pty` (terminal) | yes, with `LOOPSANDBOX_AGENT_BIN` | yes |
+| `network` (outbound internet with `allow_out` and `deny_out` rules) | yes, with `LOOPSANDBOX_CONTAINER_NETWORK` | no |
 | `fork`, `pause` (also automatic, with `auto_pause_seconds`) | no | yes |
 | `snapshots` (named, memory and disk) | no | yes |
 | `volumes` | no | yes, one per sandbox, mounted at `/workspace/<name>` |
@@ -117,6 +118,31 @@ With the `container` driver a sandbox can only use an image from the built-in te
 `busybox:latest`, `python:3.12-slim`, `node:20-slim`, `jupyter/scipy-notebook:latest` and
 `browserless/chrome:latest`. `GET /v1/templates` returns the list.
 
+The catalog also has templates whose images this repository builds, in `templates/Dockerfile`. Their
+names are the ones of the e2b templates:
+
+| Template | What it has |
+|---|---|
+| `base` | Debian with Node.js 24, Python 3, pip, git, curl, jq and ripgrep |
+| `claude` | `base` with the Claude Code CLI, `claude` |
+| `codex` | `base` with the OpenAI Codex CLI, `codex` |
+| `gemini` | `base` with the Gemini CLI, `gemini` |
+| `opencode` | `base` with the OpenCode CLI, `opencode` |
+| `openclaw` | `base` with the OpenClaw CLI, `openclaw` |
+| `droid` | `base` with the Factory CLI, `droid` |
+| `amp` | `base` with the Amp CLI, `amp` |
+| `desktop` | `base` with an Xfce desktop on a virtual display |
+
+Each agent CLI is installed at an exact version and takes its credential from the environment of the
+sandbox, for example from a secret. In `desktop`, `start-desktop` brings the display up; `scrot`
+takes a screenshot and `xdotool` sends input. The screen cannot be watched live, because a sandbox
+exposes no port.
+
+The `templates` workflow builds each image, runs it with the restrictions of a sandbox, and on
+`develop` publishes it as `ghcr.io/getloopscale/loop-sandbox:template-<name>-<version>`. A published
+tag is never overwritten: a change to `templates/` raises `TEMPLATES_VERSION` in the workflow and
+`builtVersion` in `internal/templates/catalog.go`, and a test keeps the two equal.
+
 ## API
 
 Every `/v1` route except the health checks requires `Authorization: Bearer <api key>`.
@@ -145,7 +171,7 @@ artifact bucket is configured.
 ### MCP
 
 The API serves an MCP endpoint at `/mcp/sandbox`, authenticated with the same API key. It exposes
-48 tools that cover the REST API: sandboxes, commands, files, background processes, directory
+49 tools that cover the REST API: sandboxes, commands, files, background processes, directory
 watches, logs, metrics, code sessions, fork, pause, snapshots, volumes, templates, capabilities and
 the browser. A tool is listed and callable only when the key has the scope that grants it.
 
@@ -160,33 +186,90 @@ Both SDKs are built from this repository.
 TypeScript (`sdk/javascript`, Node 18 or newer). Build it with `make sdk`.
 
 ```ts
-import { LoopSandbox } from '@loopsandbox/sdk';
+import { Sandbox } from 'loopsandbox';
 
-const client = new LoopSandbox({ baseUrl: 'http://localhost:8080', apiKey: process.env.LSB_API_KEY });
-const sandbox = await client.sandboxes.create({ image: 'busybox:latest', ttlSeconds: 300 });
-await sandbox.files.write('/workspace/hello.txt', 'hello\n');
-const result = await sandbox.commands.run(['cat', '/workspace/hello.txt']);
+// Reads LOOPSCALE_API_KEY, a key with the sandbox:execute scope from API Tokens in the console.
+const sandbox = await Sandbox.create('python:3.12-slim', { timeoutMs: 300_000 });
+await sandbox.files.write('hello.txt', 'hello\n');
+const result = await sandbox.commands.run('cat hello.txt');
 console.log(result.stdout);
-await sandbox.destroy();
+await sandbox.kill();
 ```
+
+`Sandbox` has the shape of the class of the same name in the e2b SDK, so a script written for e2b
+runs after two changes: the import, and `LOOPSCALE_API_KEY` in place of `E2B_API_KEY`.
+`LOOPSCALE_DOMAIN` names another console, and `LOOPSCALE_API_URL` a full base URL such as
+`http://localhost:8080`.
+
+| Area | Methods |
+| --- | --- |
+| `Sandbox` (static) | `create`, `connect`, `list`, `kill`, `getInfo`, `getMetrics`, `pause`, `setTimeout`, `updateNetwork` |
+| `sandbox` | `kill`, `isRunning`, `getInfo`, `getMetrics`, `pause`, `setTimeout`, `updateNetwork`, `networkDenials` |
+| `sandbox.commands` | `run` (with `background`, `cwd`, `envs`, `onStdout`, `onStderr`, `timeoutMs`), `connect`, `list`, `kill`, `sendStdin`, `closeStdin` |
+| `sandbox.files` | `read` (`text`, `bytes`, `blob`), `write`, `writeFiles`, `list`, `exists`, `getInfo`, `makeDir`, `remove`, `rename` |
+| `sandbox.pty` | `create`, `sendInput`, `resize`, `kill` |
+| Errors | `SandboxError`, `AuthenticationError`, `InvalidArgumentError`, `NotFoundError`, `SandboxNotFoundError`, `FileNotFoundError`, `CommandExitError`, `RateLimitError`, `TimeoutError` |
+
+What differs from e2b:
+
+- Files live under `/workspace`, which is also where a command starts. A relative path resolves
+  against it. In `sandbox.files` and in the `cwd` of a command, `/home/user`, the home of an e2b
+  sandbox, stands for `/workspace`, so `files.write('/home/user/a.txt', ...)` writes
+  `/workspace/a.txt`. Inside a sandbox of a template built here (`base`, the agent templates and
+  `desktop`), `/home/user` is a link to `/workspace`, so a command line such as
+  `cat /home/user/a.txt` works too. The other images have no such directory: there a command line
+  has to say `/workspace` or use a relative path. Any other path outside the workspace, and any path with `..`, is refused with
+  `InvalidArgumentError`.
+- The SDK sends the API key only over HTTPS. An API URL with `http://` is refused with
+  `InvalidArgumentError`, unless the host is `localhost`, `127.0.0.1` or `[::1]`.
+- A create answers `RateLimitError` with the code `live_sandbox_limit` when the organization
+  already holds as many live sandboxes as the deployment allows. A paused sandbox counts.
+- A command line runs through `/bin/sh -c`, because not every image ships bash.
+- The first argument of `Sandbox.create` is an image when it has a `:` or a `/`, and a template
+  otherwise: the name of a built-in one (`Sandbox.create('python')`), or the name or id of one you
+  registered.
+- `getMetrics` answers one sample, the current one, with `memUsed`, `memTotal`, `cpuUsageNs`, `diskUsed`
+  and `diskTotal`. The disk figures are absent for a paused sandbox.
+- `Sandbox.connect` resumes a paused sandbox. A terminal pid names a terminal opened by the same
+  `sandbox.pty` object.
+- `sandbox.networkDenials()` lists the outbound connections the sandbox was refused. e2b has no
+  equivalent.
+
+What the e2b SDK has and this one does not: `getHost`, `uploadUrl`, `downloadUrl`, `getMcpUrl`,
+`getMcpToken`, `git`, `files.watchDir`, `commands.streamInput`, `read` with `format: 'stream'`,
+`Sandbox.fork`, and the snapshot methods on `Sandbox`.
+
+The client underneath is still exported. `new LoopSandbox({ baseUrl, apiKey })` reaches every route
+of the API, including watches, code sessions, snapshots, volumes, templates and signed file URLs.
 
 Python (`sdk/python`, Python 3.9 or newer, no runtime dependencies). Install it with
 `pip install ./sdk/python`.
 
 ```python
-import os
-from loopsandbox import LoopSandbox
+from loopsandbox import Sandbox
 
-client = LoopSandbox(api_key=os.environ["LSB_API_KEY"], base_url="http://localhost:8080")
-sandbox = client.create_sandbox(image="python:3.12-slim", ttl_seconds=300)
-sandbox.write_file("/workspace/hello.txt", b"hello\n")
-result = sandbox.run(["cat", "/workspace/hello.txt"])
+# Reads LOOPSCALE_API_KEY, like the TypeScript SDK.
+sandbox = Sandbox.create("python:3.12-slim", timeout=300)
+sandbox.files.write("hello.txt", "hello\n")
+result = sandbox.commands.run("cat hello.txt")
 print(result.stdout)
-sandbox.destroy()
+sandbox.kill()
 ```
 
-The Python SDK also has `run_code` for stateful code sessions, `fork`, and adapters in
-`loopsandbox.adapters` that expose a sandbox as OpenAI or LangChain tools.
+The Python `Sandbox` follows the Python SDK of e2b: `create`, `connect`, `list`, `kill`, `is_running`,
+`get_info`, `get_metrics`, `pause`, `set_timeout`, `update_network` and `network_denials`, with
+`kill` and the methods after it callable on the class with a sandbox id or on the object.
+`sandbox.commands` has `run`, `connect`, `list`, `kill`, `send_stdin` and `close_stdin`, and
+`sandbox.files` has `read`, `write`, `write_files`, `list`, `exists`, `get_info`, `make_dir`,
+`remove` and `rename`. Timeouts are in seconds. The exceptions carry the e2b names:
+`SandboxException`, `AuthenticationException`, `InvalidArgumentException`, `NotFoundException`,
+`SandboxNotFoundException`, `FileNotFoundException`, `CommandExitException`, `TimeoutException`
+and `RateLimitException`. The differences and absences listed for TypeScript apply, and the Python
+SDK has no `sandbox.pty`, because it has no dependency that speaks WebSocket.
+
+The client underneath is `LoopSandbox(api_key, base_url)`. It also has `run_code` for stateful code
+sessions, `fork`, and adapters in `loopsandbox.adapters` that expose a sandbox as OpenAI or
+LangChain tools.
 
 ## Configuration
 
@@ -197,7 +280,9 @@ The API and the worker read their configuration from environment variables.
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/loopsandbox?sslmode=disable` | PostgreSQL connection string. |
 | `LOOPSANDBOX_ADDR` | `:8080` | API listen address. |
 | `LOOPSANDBOX_DRIVER` | `fake` | Runtime driver: `fake`, `container` or `firecracker`. |
-| `LOOPSANDBOX_AUTH` | `standalone` | `standalone` authenticates API keys. `loopscale` verifies a signed edge forward plus a JWT and needs the `LOOPSANDBOX_LOOPSCALE_*` variables. |
+| `LOOPSANDBOX_AUTH` | `standalone` | `standalone` authenticates API keys. `loopscale` verifies a signed edge forward plus a JWT and needs the `LOOPSANDBOX_LOOPSCALE_*` variables. `gateway` trusts a gateway that authenticated the caller: see the two rows below. |
+| `LOOPSANDBOX_GATEWAY_PUBKEYS` | none | With `LOOPSANDBOX_AUTH=gateway`: comma-separated base64 Ed25519 public keys of the gateway. The sandbox accepts the tenant and the user of a request one of them signed, with the headers `X-Loop-Runtime-{User-ID,Tenant,Timestamp,Nonce,Signature}`. Whoever holds the private key acts as any tenant, so expose the API only to the gateway. |
+| `LOOPSANDBOX_GATEWAY_TENANT_PLAN` | `starter` | With `LOOPSANDBOX_AUTH=gateway`: plan of a tenant created on its first request. A tenant that exists keeps its plan. |
 | `LOOPSANDBOX_QUEUE` | `pg` | Worker job queue: `pg` (PostgreSQL) or `nats` (NATS JetStream, with `LOOPSANDBOX_NATS_URL`). |
 | `LOOPSANDBOX_RECONCILE_INTERVAL` | `10s` | How often the worker looks for expired sandboxes. |
 | `LOOPSANDBOX_EMBEDDED_WORKER` | unset | `true` runs the worker loops inside the API process. Always on with the `firecracker` driver. |
@@ -206,10 +291,12 @@ The API and the worker read their configuration from environment variables.
 | `LOOPSANDBOX_USAGE_WEBHOOK_SECRET` | unset | When set, each usage request carries `X-LoopSandbox-Signature: sha256=<hex HMAC-SHA256 of the body>`. |
 | `LOOPSANDBOX_RATE_LIMIT_RPS` | `100` | Requests per second each API key may make, on average. Beyond it the API answers 429 with `Retry-After`. `0` turns the limit off. Each API replica counts on its own. |
 | `LOOPSANDBOX_RATE_LIMIT_BURST` | twice the rate | Requests an API key may make at once. |
+| `LOOPSANDBOX_MAX_LIVE_SANDBOXES_PER_TENANT` | `20` | Sandboxes one tenant may hold at once, counting the pending, the running and the paused ones. A paused sandbox on the `container` driver keeps its memory on the host, so it holds its place. Beyond the limit a create answers 429 with the code `live_sandbox_limit`. `0` removes the limit. Each API replica counts on its own, so creates in flight on several replicas can pass it. |
 | `LOOPSANDBOX_SECRETS_KEY` | unset | 64 hexadecimal characters (`openssl rand -hex 32`): the key that encrypts tenant secrets at rest. Unset, the `/v1/secrets` routes answer 501. Every replica needs the same value, and losing it loses the secrets. |
 | `LOOPSANDBOX_URL_SIGNING_KEY` | unset | Secret of at least 32 bytes that signs file URLs. Unset, `POST /v1/sandboxes/{id}/file-urls` answers 501. Every replica needs the same value. |
 | `LOOPSANDBOX_PUBLIC_URL` | unset | Address clients reach the API at, used in signed file URLs. Unset, the URL is built from the request. |
 | `LOOPSANDBOX_AGENT_BIN` | unset; `/lsb-agent` in the published image | Path of a static `lsb-agent` binary. With it, the `container` driver runs the agent as the first process of every sandbox, which enables background processes, directory watches, code sessions and the interactive terminal, and reaps orphaned processes. |
+| `LOOPSANDBOX_CONTAINER_NETWORK` | unset | `on`, or a comma-separated list of IPv4 DNS resolvers (the default is `8.8.8.8`). With it, the `container` driver gives every sandbox a network and a second container that enforces its outbound rules. Needs `LOOPSANDBOX_AGENT_BIN`. Unset, a sandbox has no network at all. |
 | `LOOPSANDBOX_FC_BIN`, `LOOPSANDBOX_FC_KERNEL`, `LOOPSANDBOX_FC_ROOTFS`, `LOOPSANDBOX_FC_STATEDIR` | none | Firecracker binary, guest kernel, root filesystem and state directory. |
 | `LOOPSANDBOX_FC_WARMPOOL` | `0` | Number of pre-booted microVMs kept ready for snapshot restore. |
 | `LOOPSANDBOX_ARTIFACT_BUCKET` | none | S3 bucket for artifact URLs. Related: `LOOPSANDBOX_ARTIFACT_REGION`, `_ENDPOINT`, `_ACCESS_KEY`, `_SECRET_KEY`. |

@@ -99,6 +99,10 @@ func (d *Driver) runExec(ctx context.Context, id runtime.SandboxID, req runtime.
 	if errdefs.IsNotFound(err) {
 		return 0, runtime.ErrSandboxNotFound
 	}
+	// The daemon answers 409 to an exec in a container that is not running (#22).
+	if errdefs.IsConflict(err) {
+		return 0, fmt.Errorf("%w: %v", runtime.ErrSandboxNotRunning, err)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("exec create: %w", err)
 	}
@@ -180,7 +184,8 @@ func (d *Driver) ReadFile(ctx context.Context, id runtime.SandboxID, filePath st
 	return io.NopCloser(bytes.NewReader(res.Stdout)), nil
 }
 
-// DeleteFile removes path inside the container. A missing path is not an error.
+// DeleteFile removes path inside the container, a directory with its content.
+// A missing path is not an error.
 func (d *Driver) DeleteFile(ctx context.Context, id runtime.SandboxID, filePath string) error {
 	_, err := d.runFileScript(ctx, id, "delete", deleteScript, filePath)
 	return err

@@ -93,6 +93,16 @@ func TestExec_file_roundtrip_real(t *testing.T) {
 	if _, err := d.ReadFile(ctx, id, "/workspace/main.py"); err != runtime.ErrFileNotFound {
 		t.Errorf("ReadFile after delete = %v, want ErrFileNotFound", err)
 	}
+	// A directory goes with what is in it.
+	if err := d.WriteFile(ctx, id, "/workspace/d/e/x.txt", strings.NewReader("x")); err != nil {
+		t.Fatalf("WriteFile in a directory: %v", err)
+	}
+	if err := d.DeleteFile(ctx, id, "/workspace/d"); err != nil {
+		t.Fatalf("DeleteFile of a directory: %v", err)
+	}
+	if _, err := d.ReadFile(ctx, id, "/workspace/d/e/x.txt"); err != runtime.ErrFileNotFound {
+		t.Errorf("ReadFile after the delete of the directory = %v, want ErrFileNotFound", err)
+	}
 }
 
 // TestExec_network_is_denied proves deny-all: a network egress attempt from inside
@@ -221,5 +231,38 @@ func TestExecStreamTimeoutIsATimeoutError(t *testing.T) {
 
 	if !errors.Is(err, runtime.ErrTimeout) {
 		t.Errorf("ExecStream err = %v, want ErrTimeout", err)
+	}
+}
+
+// #22: once the sandbox's container is gone (exited, OOM-killed, docker kill), an exec is a
+// typed "not running" error, which the API answers with 409, and not an untyped one that
+// became 500 internal_error.
+func TestExec_after_the_container_was_killed_is_not_running(t *testing.T) {
+	d, cli := newDriver(t)
+	ctx := context.Background()
+	id := uid("killed")
+	t.Cleanup(func() { _ = d.Destroy(ctx, id) })
+	if _, err := d.Create(ctx, runtime.CreateRequest{SandboxID: id, TenantID: "t", Image: testImage}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := cli.ContainerKill(ctx, containerName(id), "KILL"); err != nil {
+		t.Fatalf("ContainerKill: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		info, err := cli.ContainerInspect(ctx, containerName(id))
+		if err == nil && !info.State.Running {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("container still running 10s after the kill")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	_, err := d.Exec(ctx, id, runtime.ExecRequest{Cmd: []string{"true"}})
+
+	if !errors.Is(err, runtime.ErrSandboxNotRunning) {
+		t.Fatalf("Exec after the kill = %v, want ErrSandboxNotRunning", err)
 	}
 }

@@ -10,6 +10,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 )
@@ -19,6 +20,12 @@ import (
 // it to a client error (4xx), not an internal error — without importing any
 // concrete driver (DIP).
 var ErrInvalidRequest = errors.New("invalid runtime request")
+
+// ErrImageNotAllowed is returned by Create for an image the driver does not run:
+// untrusted tenants must not pull arbitrary images onto the node (supply chain
+// and DoS boundary). It wraps ErrInvalidRequest, and the application layer turns
+// it into a message that names the field.
+var ErrImageNotAllowed = fmt.Errorf("%w: image not allowed", ErrInvalidRequest)
 
 // ErrFileNotFound is returned by ReadFile when the path does not exist. The
 // application layer maps it to 404.
@@ -131,7 +138,11 @@ type SandboxMetrics struct {
 	CPUUsageNanos    uint64
 	MemoryUsedBytes  uint64
 	MemoryLimitBytes uint64
-	At               time.Time
+	// DiskUsedBytes and DiskLimitBytes are the use and the size of the workspace.
+	// Both are zero when the driver could not read them.
+	DiskUsedBytes  uint64
+	DiskLimitBytes uint64
+	At             time.Time
 }
 
 // MetricsDriver is an optional Driver interface for the resource use of a sandbox.
@@ -174,6 +185,10 @@ var ErrFileExists = errors.New("file exists")
 // ErrSandboxNotFound is returned by exec/file ops when the sandbox does not exist
 // at the runtime. The application layer maps it to 404.
 var ErrSandboxNotFound = errors.New("sandbox not found at runtime")
+
+// ErrSandboxNotRunning is returned by exec when the sandbox exists but its container is not
+// running: it exited or was killed after Create (#22).
+var ErrSandboxNotRunning = errors.New("sandbox is not running")
 
 // ErrTimeout is returned by Exec when the command exceeds its timeout. The
 // application layer maps it to 504.
@@ -218,6 +233,10 @@ type CreateRequest struct {
 	// GPU, when non-empty (M19), requests GPU device passthrough (e.g. "1" or a GPU class).
 	// The container driver maps it to `--gpus`; the sandbox is scheduled onto a GPU cell.
 	GPU string
+	// AllowOut and DenyOut are the sandbox's outbound rules, in the syntax
+	// egress.ParseRules accepts. A driver without a sandbox network ignores them.
+	AllowOut []string
+	DenyOut  []string
 }
 
 // VolumeMount attaches a durable volume to a sandbox at boot (M16). The driver resolves ID

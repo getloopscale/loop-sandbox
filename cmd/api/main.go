@@ -158,6 +158,11 @@ func run(logger *slog.Logger) error {
 	// gated on a trivy vulnerability scan (private templates register unscanned). Digest-pinning
 	// is enforced in the use case.
 	svc.SetTemplateRegistry(store, scan.NewTrivy(os.Getenv("LOOPSANDBOX_TRIVY_BIN")))
+	liveLimit, err := liveSandboxLimit()
+	if err != nil {
+		return err
+	}
+	svc.SetLiveSandboxLimit(liveLimit)
 	// Lifecycle webhooks (M20 agent-native DX): opt-in via LOOPSANDBOX_WEBHOOK_URL. When set,
 	// sandbox created/exec/destroyed events are POSTed to it (best-effort, async, egress-guarded).
 	if hook := webhook.NewHTTP(os.Getenv("LOOPSANDBOX_WEBHOOK_URL")); hook != nil {
@@ -348,6 +353,7 @@ func connectWithRetry(ctx context.Context, dsn string, attempts int, delay time.
 // buildAuthMiddleware selects the auth gate for sandbox routes. "standalone" (M1)
 // authenticates a lsb_ API key; "loopscale" (M7) verifies an Ed25519-signed edge forward
 // + a LoopScale JWT (tenant_id + scope) via LoopScale contracts, fail-closed.
+// "gateway" verifies the signed forward alone: the gateway authenticated the caller.
 func buildAuthMiddleware(mode string, store *postgres.Store, logger *slog.Logger) (api.Middleware, error) {
 	switch mode {
 	case "standalone":
@@ -374,8 +380,24 @@ func buildAuthMiddleware(mode string, store *postgres.Store, logger *slog.Logger
 		verifier := lsauth.NewForwardAuthVerifier(keys, tolerance, nonces)
 		fa := lsauth.NewForwardAuthenticator(verifier, validator, "sandbox:execute")
 		return fa.Middleware, nil
+	case "gateway":
+		keys, err := parseEd25519Keys(os.Getenv("LOOPSANDBOX_GATEWAY_PUBKEYS"))
+		if err != nil {
+			return nil, fmt.Errorf("LOOPSANDBOX_GATEWAY_PUBKEYS: %w", err)
+		}
+		tenantPlan := domain.Plan(envOr("LOOPSANDBOX_GATEWAY_TENANT_PLAN", string(domain.PlanStarter)))
+		if !domain.ValidPlan(tenantPlan) {
+			return nil, fmt.Errorf("LOOPSANDBOX_GATEWAY_TENANT_PLAN=%q: want starter, pro or team", tenantPlan)
+		}
+		const tolerance = 30 * time.Second
+		nonces, nErr := buildNonceStore(10*tolerance, logger)
+		if nErr != nil {
+			return nil, nErr
+		}
+		verifier := lsauth.NewForwardAuthVerifier(keys, tolerance, nonces)
+		return lsauth.NewGatewayAuthenticator(verifier, store, tenantPlan, lsauth.GatewayScopes()).Middleware, nil
 	default:
-		return nil, fmt.Errorf("unknown auth mode %q (want standalone|loopscale)", mode)
+		return nil, fmt.Errorf("unknown auth mode %q (want standalone|loopscale|gateway)", mode)
 	}
 }
 
@@ -496,6 +518,24 @@ const (
 	defaultRateLimitRPS   = 100
 	defaultRateLimitBurst = 200
 )
+
+// defaultLiveSandboxLimit is how many live sandboxes one tenant may hold when the
+// deployment does not say.
+const defaultLiveSandboxLimit = 20
+
+// liveSandboxLimit reads the per-tenant cap of live sandboxes from the
+// environment. Zero removes the cap.
+func liveSandboxLimit() (int, error) {
+	raw := os.Getenv("LOOPSANDBOX_MAX_LIVE_SANDBOXES_PER_TENANT")
+	if raw == "" {
+		return defaultLiveSandboxLimit, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("LOOPSANDBOX_MAX_LIVE_SANDBOXES_PER_TENANT=%q: must be an integer, 0 or more", raw)
+	}
+	return v, nil
+}
 
 // buildRateLimiter reads the per-key request limit from the environment. A rate
 // of 0 turns the limit off. The buckets live in this process, so each replica

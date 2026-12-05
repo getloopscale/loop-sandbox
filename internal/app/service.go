@@ -95,15 +95,17 @@ var ErrArtifactStoreUnset = errors.New("artifact store not configured")
 
 // Service is the sandbox use-case orchestrator.
 type Service struct {
-	repo      domain.Repository
-	driver    runtime.Driver
-	clock     clock.Clock
-	ids       IDGen
-	audit     AuditRecorder
-	cost      domain.CostStore
-	execs     domain.ExecutionStore // optional (nil-safe): persists executions
-	obs       Observer
-	quota     QuotaEnforcer        // optional (nil-safe): plan cap enforcement
+	repo   domain.Repository
+	driver runtime.Driver
+	clock  clock.Clock
+	ids    IDGen
+	audit  AuditRecorder
+	cost   domain.CostStore
+	execs  domain.ExecutionStore // optional (nil-safe): persists executions
+	obs    Observer
+	quota  QuotaEnforcer // optional (nil-safe): plan cap enforcement
+	// liveLimit caps the live sandboxes of one tenant; zero means no cap.
+	liveLimit int
 	plans     PlanResolver         // optional (nil-safe): tenant → plan lookup
 	router    CellRouter           // optional (nil-safe): tenant → cell routing (M11)
 	files     ArtifactStore        // optional (nil-safe): pre-signed artifact URLs (M11)
@@ -327,7 +329,8 @@ func (s *Service) ReadFile(ctx context.Context, actor Actor, sandboxID, filePath
 	return rc, nil
 }
 
-// DeleteFile validates the path and removes it from the actor's sandbox.
+// DeleteFile validates the path and removes the file, or the directory with its
+// content, from the actor's sandbox.
 func (s *Service) DeleteFile(ctx context.Context, actor Actor, sandboxID, filePath string) error {
 	if _, err := s.useSandbox(ctx, actor, sandboxID); err != nil {
 		return err
@@ -335,6 +338,11 @@ func (s *Service) DeleteFile(ctx context.Context, actor Actor, sandboxID, filePa
 	clean, err := domain.ValidateSandboxPath(filePath)
 	if err != nil {
 		return err
+	}
+	// A delete removes a directory with everything in it, so the one directory
+	// every sandbox needs is refused here, in one place for every runtime.
+	if domain.IsWorkspaceRoot(clean) {
+		return &domain.ValidationError{Field: "path", Reason: "the workspace directory itself cannot be deleted; delete what is in it"}
 	}
 	if err := s.driver.DeleteFile(ctx, runtime.SandboxID(sandboxID), clean); err != nil {
 		return s.mapRuntimeErr(err)
@@ -370,7 +378,7 @@ func (s *Service) mapRuntimeErr(err error) error {
 		return fmt.Errorf("%w: %v", domain.ErrTimeout, err)
 	case errors.Is(err, runtime.ErrFileExists):
 		return fmt.Errorf("%w: %v", domain.ErrAlreadyExists, err)
-	case errors.Is(err, runtime.ErrVolumeConflict):
+	case errors.Is(err, runtime.ErrVolumeConflict), errors.Is(err, runtime.ErrSandboxNotRunning):
 		return fmt.Errorf("%w: %v", domain.ErrInvalidTransition, err)
 	default:
 		return err
@@ -436,6 +444,11 @@ func (s *Service) createSandbox(ctx context.Context, actor Actor, image, rootfsI
 			return nil, err
 		}
 	}
+	releaseSlot, err := s.reserveLiveSlot(ctx, actor.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { releaseSlot() }()
 	sb, err := domain.NewSandbox(s.ids.New(), actor.TenantID, image, clampTTL(ttl), now)
 	if err != nil {
 		return nil, err
@@ -456,6 +469,9 @@ func (s *Service) createSandbox(ctx context.Context, actor Actor, image, rootfsI
 	if err := s.saveTraced(ctx, sb, "persist pending sandbox"); err != nil {
 		return nil, err
 	}
+	// The pending record now holds the slot.
+	releaseSlot()
+	releaseSlot = func() {}
 	createStart := s.clock.Now()
 	rctx, rend := tracing.Child(ctx, "runtime.create")
 	_, err = s.driver.Create(rctx, runtime.CreateRequest{
@@ -464,13 +480,20 @@ func (s *Service) createSandbox(ctx context.Context, actor Actor, image, rootfsI
 		Image:       image,
 		RootfsImage: rootfsImage,
 		GPU:         gpu,
+		AllowOut:    attrs.network.AllowOut,
+		DenyOut:     attrs.network.DenyOut,
 	})
 	rend()
 	if err != nil {
 		if delErr := s.repo.Delete(ctx, actor.TenantID, sb.ID); delErr != nil {
 			return nil, fmt.Errorf("driver create failed (%w); compensating delete also failed: %v", err, delErr)
 		}
-		// A policy/validation refusal (e.g. disallowed image) is a client error.
+		// The caller picked the image, so the refusal names it and says what to
+		// send in its place.
+		if errors.Is(err, runtime.ErrImageNotAllowed) {
+			return nil, &domain.ValidationError{Field: "image", Reason: fmt.Sprintf("%q is not an image this deployment runs; send the name of a template in \"template\" (GET /v1/templates lists them) or the image of one", image)}
+		}
+		// Any other policy/validation refusal of the runtime is a client error too.
 		if errors.Is(err, runtime.ErrInvalidRequest) {
 			return nil, fmt.Errorf("%w: %v", domain.ErrInvalidArgument, err)
 		}

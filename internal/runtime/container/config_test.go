@@ -56,6 +56,12 @@ func TestHardenedConfig_applies_trd_10_3_profile(t *testing.T) {
 		t.Errorf("/tmp tmpfs = %q, want noexec,nosuid,nodev", tmp)
 	}
 	ws := host.Tmpfs["/workspace"]
+	if !strings.Contains(","+ws+",", ",exec,") {
+		t.Errorf("/workspace tmpfs = %q, want exec spelled out: Docker mounts a tmpfs noexec by default", ws)
+	}
+	if !slices.Contains(cfg.Env, "HOME=/workspace") {
+		t.Errorf("env = %v, want HOME=/workspace: the image's home is on the read-only root", cfg.Env)
+	}
 	if strings.Contains(ws, "noexec") {
 		t.Errorf("/workspace tmpfs = %q, must NOT be noexec (it runs user code)", ws)
 	}
@@ -68,8 +74,13 @@ func TestHardenedConfig_applies_trd_10_3_profile(t *testing.T) {
 	if host.PidsLimit == nil || *host.PidsLimit != 128 {
 		t.Errorf("PidsLimit = %v, want 128", host.PidsLimit)
 	}
+	for _, limit := range host.Ulimits {
+		if limit.Name == "nproc" {
+			t.Error("nproc ulimit set: it counts the user's threads on the whole host; PidsLimit bounds the container")
+		}
+	}
 	if len(host.Ulimits) == 0 {
-		t.Error("Ulimits must be set (nofile/nproc — TRD §10.3)")
+		t.Error("Ulimits must be set (nofile)")
 	}
 }
 

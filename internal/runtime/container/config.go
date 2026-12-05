@@ -42,6 +42,9 @@ type Spec struct {
 	GPU             string // M19: non-empty → request NVIDIA GPU passthrough (--gpus all)
 	AgentVolume     string // non-empty → the sandbox runs lsb-agent from this volume
 	Instance        string // non-empty → the deployment the container belongs to
+	// NetworkContainer, when non-empty, is the ID of the sandbox's network guard:
+	// the sandbox joins its network namespace. Empty means no network at all.
+	NetworkContainer string
 }
 
 // hardenedConfig builds the container + host config implementing TRD §10.3:
@@ -68,12 +71,19 @@ func hardenedConfig(spec Spec) (*dcontainer.Config, *dcontainer.HostConfig) {
 	if wsSize > maxTmpfsBytes {
 		wsSize = maxTmpfsBytes
 	}
-	wsOpts := "rw,nosuid,nodev,size=" + strconv.FormatInt(wsSize, 10)
+	// "exec" is spelled out: Docker mounts a tmpfs noexec unless the options say
+	// otherwise, and a native library, such as numpy's, cannot be loaded from a
+	// noexec mount.
+	wsOpts := "rw,exec,nosuid,nodev,size=" + strconv.FormatInt(wsSize, 10)
 
 	cfg := &dcontainer.Config{
-		Image:           spec.Image,
-		User:            "65534:65534", // nobody:nogroup — non-root
-		Cmd:             []string{"sleep", "infinity"},
+		Image: spec.Image,
+		User:  "65534:65534", // nobody:nogroup — non-root
+		Cmd:   []string{"sleep", "infinity"},
+		// The sandbox user has no home in the image and the root filesystem is
+		// read-only. The workspace is the one place it can write and execute, so it
+		// is the home: "pip install" with no option installs there and Python loads it.
+		Env:             []string{"HOME=" + defaultWorkDir},
 		NetworkDisabled: true,
 		Labels: map[string]string{
 			LabelManaged:   "true",
@@ -106,14 +116,23 @@ func hardenedConfig(spec Spec) (*dcontainer.Config, *dcontainer.HostConfig) {
 		Resources: dcontainer.Resources{
 			NanoCPUs: spec.CPUNanos,
 			Memory:   spec.MemoryBytes,
+			// No nproc ulimit: RLIMIT_NPROC counts the threads of a user id on the
+			// whole host, not in the container, so on a host that runs anything else
+			// as that user the sandbox could not exec at all. PidsLimit below bounds
+			// the processes of this container alone.
 			Ulimits: []*units.Ulimit{
 				{Name: "nofile", Soft: 1024, Hard: 4096},
-				{Name: "nproc", Soft: 256, Hard: 512},
 			},
 		},
 	}
 	if pids > 0 {
 		host.PidsLimit = &pids
+	}
+	if spec.NetworkContainer != "" {
+		// The namespace belongs to the guard, whose firewall sends every connection
+		// to the egress proxy. The sandbox keeps no capability, so it cannot change it.
+		cfg.NetworkDisabled = false
+		host.NetworkMode = dcontainer.NetworkMode("container:" + spec.NetworkContainer)
 	}
 	if spec.AgentVolume != "" {
 		// The agent is the sandbox's first process: an init that reaps orphans and a
