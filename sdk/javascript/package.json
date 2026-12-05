@@ -2,7 +2,7 @@
   "name": "loopsandbox",
   "version": "0.1.1",
   "description": "TypeScript SDK for LoopScale code sandboxes: run untrusted code in an isolated sandbox.",
-  "license": "Apache-2.0",
+  "license": "UNLICENSED",
   "homepage": "https://github.com/getloopscale/loop-sandbox#sdks",
   "repository": {
     "type": "git",
