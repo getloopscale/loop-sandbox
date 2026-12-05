@@ -218,14 +218,31 @@ func (d *Driver) Inspect(ctx context.Context, id runtime.SandboxID) (*runtime.Sa
 }
 
 // Destroy stops and removes the container. It is idempotent: an unknown container
-// is not an error (desired end state reached).
+// is not an error (desired end state reached), and neither is a container another
+// destroy of the same sandbox is already removing.
 func (d *Driver) Destroy(ctx context.Context, id runtime.SandboxID) error {
 	// The sandbox goes first: the guard is what keeps its network closed.
-	err := d.cli.ContainerRemove(ctx, containerName(id), container.RemoveOptions{Force: true})
-	if err != nil && !errdefs.IsNotFound(err) {
+	if err := d.removeContainer(ctx, containerName(id)); err != nil {
 		return fmt.Errorf("container remove: %w", err)
 	}
 	return d.removeGuard(ctx, id)
+}
+
+// removeContainer force-removes a container. A container that does not exist, or
+// that the daemon is already removing for another caller, ends up gone without
+// this call, so neither is an error.
+func (d *Driver) removeContainer(ctx context.Context, name string) error {
+	err := d.cli.ContainerRemove(ctx, name, container.RemoveOptions{Force: true})
+	if err == nil || errdefs.IsNotFound(err) || removalInProgress(err) {
+		return nil
+	}
+	return err
+}
+
+// removalInProgress reports the daemon's conflict for a container that another
+// request is already removing.
+func removalInProgress(err error) bool {
+	return errdefs.IsConflict(err) && strings.Contains(err.Error(), "is already in progress")
 }
 
 // ListOrphans returns managed sandbox containers still present on the node — used
@@ -246,17 +263,27 @@ func (d *Driver) ListOrphans(ctx context.Context) ([]runtime.Sandbox, error) {
 }
 
 // orphansFrom turns the managed containers into one entry per sandbox. A sandbox
-// with a network has two containers; its state is the sandbox container's. A
-// guard whose sandbox container is gone is reported as destroyed, so the
-// reconciler removes it.
+// with a network has two containers; its state is the sandbox container's.
+//
+// Only a sandbox container that really ended is reported as destroyed, because
+// the reconciler tears down a recorded running sandbox in that state. A container
+// being created, paused, restarted or removed is pending: it is live, or an API
+// call is already taking it down. So is a guard whose sandbox container is not
+// there, which is what a create shows before the sandbox container exists and a
+// destroy shows between its two removals. A guard with no record is still reaped,
+// since the reconciler destroys an unrecorded sandbox in any state.
 func orphansFrom(list []container.Summary) []runtime.Sandbox {
 	out := make([]runtime.Sandbox, 0, len(list))
 	index := map[runtime.SandboxID]int{}
 	for _, c := range list {
 		id := runtime.SandboxID(c.Labels[LabelSandboxID])
 		guard := c.Labels[LabelRole] == roleNetguard
-		state := runtime.StateRunning
-		if guard || c.State != "running" {
+		state := runtime.StatePending
+		switch {
+		case guard:
+		case c.State == "running":
+			state = runtime.StateRunning
+		case c.State == "exited" || c.State == "dead":
 			state = runtime.StateDestroyed
 		}
 		if i, seen := index[id]; seen {

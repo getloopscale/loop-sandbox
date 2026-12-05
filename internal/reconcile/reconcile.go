@@ -123,8 +123,11 @@ func (r *Reconciler) ReconcileOrphans(ctx context.Context) (int, error) {
 		}
 		if sb, err := r.repo.Get(ctx, o.TenantID, string(o.ID)); err == nil {
 			// A recorded sandbox is not an orphan, unless its record says running and its
-			// container is not: it exited or was killed, and nothing else would notice (#22).
+			// container ended: it exited or was killed, and nothing else would notice (#22).
 			// It is torn down like an expired sandbox, so callers get 404 instead of a 500.
+			// The driver reports destroyed only for a container that really ended, never for
+			// one being created, paused or removed: the listing is older than the record
+			// read here, and such a sandbox is live or already being destroyed by the API.
 			if sb.State == domain.StateRunning && o.State == runtime.StateDestroyed {
 				if r.tearDownExited(ctx, sb) {
 					reaped++
