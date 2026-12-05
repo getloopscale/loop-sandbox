@@ -6,6 +6,8 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-05
+
 ### Added
 
 - Built-in templates `base`, `claude`, `codex`, `gemini`, `opencode`, `openclaw`, `droid`, `amp` and `desktop`, named after the e2b templates. `base` is Debian with Node.js 24, Python 3 and git; each agent template adds one coding agent CLI at an exact version; `desktop` adds an Xfce desktop on a virtual display, started by `start-desktop`. `Sandbox.create('claude')` starts one. The images are built from `templates/Dockerfile` and published by the `templates` workflow. (#27)
