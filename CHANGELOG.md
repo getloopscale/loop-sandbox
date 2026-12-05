@@ -6,6 +6,9 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+### Changed
+
+- The LoopScale proprietary license replaces the Apache-2.0 license, and the package manifests declare it. Versions already published keep the license they shipped with. (#41)
 ## [0.1.0] - 2026-12-05
 
 ### Added

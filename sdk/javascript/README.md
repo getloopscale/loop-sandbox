@@ -54,4 +54,4 @@ The [repository README](https://github.com/getloopscale/loop-sandbox#sdks) has t
 
 ## License
 
-Apache-2.0
+Proprietary. All rights reserved. See [LICENSE](./LICENSE).

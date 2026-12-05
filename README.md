@@ -350,4 +350,4 @@ Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-LoopSandbox is licensed under the [Apache License 2.0](LICENSE).
+Proprietary. All rights reserved. See [LICENSE](./LICENSE).
