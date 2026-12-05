@@ -65,4 +65,4 @@ Signed-off-by: Your Name <your.email@example.com>
 
 ## License
 
-Contributions are licensed under the [Apache License 2.0](LICENSE).
+Contributions are covered by the project [LICENSE](LICENSE).
