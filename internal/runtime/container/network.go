@@ -211,11 +211,10 @@ func (d *Driver) guardLogs(ctx context.Context, id string) (logs string, running
 
 // removeGuard removes the guard of a sandbox. A sandbox without one is not an error.
 func (d *Driver) removeGuard(ctx context.Context, id runtime.SandboxID) error {
-	err := d.cli.ContainerRemove(ctx, guardName(id), dcontainer.RemoveOptions{Force: true})
-	if err == nil || errdefs.IsNotFound(err) {
-		return nil
+	if err := d.removeContainer(ctx, guardName(id)); err != nil {
+		return fmt.Errorf("network guard remove: %w", err)
 	}
-	return fmt.Errorf("network guard remove: %w", err)
+	return nil
 }
 
 // CapabilityEnabled for the network lives here: the driver has the methods, and

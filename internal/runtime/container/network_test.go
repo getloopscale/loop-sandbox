@@ -98,7 +98,11 @@ func TestAGVisorSandboxGetsNoNetwork(t *testing.T) {
 	}
 }
 
-func TestOrphansListASandboxOnceAndReportALoneGuardAsDestroyed(t *testing.T) {
+// A guard without its sandbox container is what a create shows before the
+// sandbox container exists, and what a destroy shows between its two removals.
+// Neither means the sandbox ended, so a recorded sandbox is not torn down for
+// it; a lone guard with no record is still reaped as an orphan.
+func TestOrphansListASandboxOnceAndReportALoneGuardAsNotEnded(t *testing.T) {
 	sandbox := func(id, state string) dcontainer.Summary {
 		return dcontainer.Summary{State: state, Labels: map[string]string{LabelSandboxID: id, LabelTenantID: "tnt_1"}}
 	}
@@ -116,7 +120,7 @@ func TestOrphansListASandboxOnceAndReportALoneGuardAsDestroyed(t *testing.T) {
 
 	want := map[runtime.SandboxID]runtime.State{
 		"sbx_guard_first": runtime.StateRunning, "sbx_sandbox_first": runtime.StateRunning,
-		"sbx_exited": runtime.StateDestroyed, "sbx_lone_guard": runtime.StateDestroyed, "sbx_no_network": runtime.StateRunning,
+		"sbx_exited": runtime.StateDestroyed, "sbx_lone_guard": runtime.StatePending, "sbx_no_network": runtime.StateRunning,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("listed %d sandboxes, want %d: %+v", len(got), len(want), got)
