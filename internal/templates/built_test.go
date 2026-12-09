@@ -34,7 +34,7 @@ func TestEveryBuiltTemplateIsPublishedByTheWorkflow(t *testing.T) {
 	if version == nil {
 		t.Fatal("the templates workflow sets no TEMPLATES_VERSION")
 	}
-	const prefix = "ghcr.io/getloopscale/loop-sandbox:template-"
+	const prefix = "ghcr.io/getloopscale/loopsandbox:template-"
 	built := 0
 	for _, tpl := range templates.Official() {
 		if !strings.HasPrefix(tpl.Image, prefix) {

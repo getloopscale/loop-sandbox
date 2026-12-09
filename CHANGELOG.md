@@ -6,6 +6,13 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+### Changed
+
+- The image is published as `loopsandbox`, the product name, and the built templates run as `ghcr.io/getloopscale/loopsandbox:template-<name>-<version>`. For one cycle the image and the templates are also published as `loop-sandbox`, and the container driver accepts the templates under either name. (#45)
+- The LoopScale proprietary license replaces the Apache-2.0 license, and the package manifests declare it. Versions already published keep the license they shipped with. (#41)
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

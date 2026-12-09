@@ -26,8 +26,8 @@ func TestOfficial_has_at_least_three_vetted_templates(t *testing.T) {
 
 func TestImages_matches_catalog_and_pins_tags(t *testing.T) {
 	imgs := templates.Images()
-	if len(imgs) != len(templates.Official()) {
-		t.Fatalf("Images() = %d, want %d (one per template)", len(imgs), len(templates.Official()))
+	if len(imgs) < len(templates.Official()) {
+		t.Fatalf("Images() = %d, want at least %d (one per template)", len(imgs), len(templates.Official()))
 	}
 	for _, img := range imgs {
 		// A pinned tag (has ':') so tenants never run a floating/unpinned image.
