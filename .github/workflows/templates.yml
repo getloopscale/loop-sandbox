@@ -2,7 +2,8 @@ name: templates
 
 # Builds the images of the built-in templates that this repository builds itself
 # (templates/Dockerfile), runs each one the way a sandbox runs it, and on develop
-# publishes it as ghcr.io/<repository>:template-<name>-<TEMPLATES_VERSION>.
+# publishes it as ghcr.io/<owner>/loopsandbox:template-<name>-<TEMPLATES_VERSION>, and for
+# one cycle also under the repository name (getloopscale/loop-runtime#388).
 #
 # A published tag is never overwritten: a change to an image needs a new
 # TEMPLATES_VERSION, which internal/templates/catalog.go must name too.
@@ -23,7 +24,8 @@ concurrency:
 
 env:
   TEMPLATES_VERSION: "2026.11.28.1"
-  IMAGE: ghcr.io/${{ github.repository }}
+  IMAGE: ghcr.io/${{ github.repository_owner }}/loopsandbox
+  IMAGE_LEGACY: ghcr.io/${{ github.repository }}
 
 jobs:
   image:
@@ -61,7 +63,8 @@ jobs:
         run: |
           docker build templates --target "$TARGET" \
             --build-arg "PACKAGE=$PACKAGE" --build-arg "VERSION=$VERSION" \
-            --tag "$IMAGE:template-$NAME-$TEMPLATES_VERSION"
+            --tag "$IMAGE:template-$NAME-$TEMPLATES_VERSION" \
+            --tag "$IMAGE_LEGACY:template-$NAME-$TEMPLATES_VERSION"
 
       # The flags are the ones of internal/runtime/container/config.go: a template
       # that needs more than a sandbox gives it must fail here, not in a sandbox.
@@ -86,10 +89,12 @@ jobs:
       - name: Publish, unless the tag exists
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
         run: |
-          ref="$IMAGE:template-$NAME-$TEMPLATES_VERSION"
-          if docker manifest inspect "$ref" >/dev/null 2>&1; then
-            echo "::notice::$ref is already published and is left as it is; raise TEMPLATES_VERSION to publish a change"
-            exit 0
-          fi
-          docker push "$ref"
-          echo "published $ref" >> "$GITHUB_STEP_SUMMARY"
+          for repository in "$IMAGE" "$IMAGE_LEGACY"; do
+            ref="$repository:template-$NAME-$TEMPLATES_VERSION"
+            if docker manifest inspect "$ref" >/dev/null 2>&1; then
+              echo "::notice::$ref is already published and is left as it is; raise TEMPLATES_VERSION to publish a change"
+              continue
+            fi
+            docker push "$ref"
+            echo "published $ref" >> "$GITHUB_STEP_SUMMARY"
+          done

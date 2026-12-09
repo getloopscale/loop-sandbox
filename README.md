@@ -139,7 +139,7 @@ takes a screenshot and `xdotool` sends input. The screen cannot be watched live,
 exposes no port.
 
 The `templates` workflow builds each image, runs it with the restrictions of a sandbox, and on
-`develop` publishes it as `ghcr.io/getloopscale/loop-sandbox:template-<name>-<version>`. A published
+`develop` publishes it as `ghcr.io/getloopscale/loopsandbox:template-<name>-<version>`, and for one cycle also under `loop-sandbox`. A published
 tag is never overwritten: a change to `templates/` raises `TEMPLATES_VERSION` in the workflow and
 `builtVersion` in `internal/templates/catalog.go`, and a test keeps the two equal.
 
