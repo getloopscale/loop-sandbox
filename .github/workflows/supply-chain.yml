@@ -21,11 +21,9 @@ concurrency:
 # set. The forge has no Sigstore OIDC issuer, so a build there is scanned and gets an SBOM
 # but is not signed or attested.
 #
-# The image is published under the product name, loopsandbox, and for one cycle also under
-# the repository name, loop-sandbox, while staging moves (getloopscale/loop-runtime#388).
+# The image is named after the product, loopsandbox (getloopscale/loop-runtime#388).
 env:
-  IMAGE: ${{ vars.FORGE_HOST || 'ghcr.io' }}/${{ github.repository }}
-  IMAGE_PRODUCT: ${{ vars.FORGE_HOST || 'ghcr.io' }}/${{ github.repository_owner }}/loopsandbox
+  IMAGE: ${{ vars.FORGE_HOST || 'ghcr.io' }}/${{ github.repository_owner }}/loopsandbox
 
 jobs:
   build-scan-sign:
@@ -51,9 +49,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
-          images: |
-            ${{ env.IMAGE }}
-            ${{ env.IMAGE_PRODUCT }}
+          images: ${{ env.IMAGE }}
           tags: |
             type=sha
             type=ref,event=branch
@@ -116,13 +112,11 @@ jobs:
       - name: Sign image + attest SBOM (keyless)
         if: ${{ !vars.FORGE_HOST }}
         run: |
-          for ref in "${IMAGE}@${DIGEST}" "${IMAGE_PRODUCT}@${DIGEST}"; do
-            cosign sign --yes "$ref"
-            cosign attest --yes --predicate image.sbom.cdx.json --type cyclonedx "$ref"
-          done
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          cosign attest --yes --predicate image.sbom.cdx.json \
+            --type cyclonedx "${IMAGE}@${DIGEST}"
         env:
           IMAGE: ${{ env.IMAGE }}
-          IMAGE_PRODUCT: ${{ env.IMAGE_PRODUCT }}
           DIGEST: ${{ steps.build.outputs.digest }}
 
       # The forge does not accept the v4 artifact protocol.

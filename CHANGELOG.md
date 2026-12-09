@@ -6,6 +6,12 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+### Removed
+
+- The image and the built templates are no longer published as `loop-sandbox`, and the container driver no longer accepts `ghcr.io/getloopscale/loop-sandbox:template-*`. Pull `loopsandbox`. (#45)
+
 ## [0.2.0] - 2026-12-09
 
 ### Changed
