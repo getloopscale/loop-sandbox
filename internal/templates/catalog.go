@@ -3,8 +3,6 @@
 // image allow-list: untrusted tenants may only run these pinned images.
 package templates
 
-import "strings"
-
 // Template is an approved base image exposed via GET /v1/templates.
 type Template struct {
 	Name        string `json:"name"`
@@ -44,29 +42,21 @@ func Official() []Template {
 // overwritten, so a change to templates/ raises both.
 const builtVersion = "2026.11.28.1"
 
-// The repositories the built templates are published to. The images take the product
-// name, loopsandbox (getloopscale/loop-runtime#388); the old loop-sandbox name is still
-// published and allowed for one cycle, while hosts that hold it move.
-const (
-	builtRepository  = "ghcr.io/getloopscale/loopsandbox"
-	legacyRepository = "ghcr.io/getloopscale/loop-sandbox"
-)
+// builtRepository is where the built templates are published, under the product name
+// (getloopscale/loop-runtime#388).
+const builtRepository = "ghcr.io/getloopscale/loopsandbox"
 
 // built names the image of a template this repository builds.
 func built(name string) string {
 	return builtRepository + ":template-" + name + "-" + builtVersion
 }
 
-// Images returns the image refs of the official catalog (for the driver allow-list),
-// with the old name of each built template beside the new one.
+// Images returns the image refs of the official catalog (for the driver allow-list).
 func Images() []string {
 	cat := Official()
 	out := make([]string, 0, len(cat))
 	for _, t := range cat {
 		out = append(out, t.Image)
-		if tag, ok := strings.CutPrefix(t.Image, builtRepository+":"); ok {
-			out = append(out, legacyRepository+":"+tag)
-		}
 	}
 	return out
 }
