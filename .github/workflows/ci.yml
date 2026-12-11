@@ -3,11 +3,19 @@ name: ci
 # Gate for every change: static checks, unit tests, integration tests against a real
 # PostgreSQL, and the conformance suite against the container driver. The Firecracker
 # conformance run needs /dev/kvm, so it runs nightly and on demand instead of per PR.
+#
+# Tiers (2026-12-11):
+# - Pull request into develop or workspace: vet, lint, build, unit tests with the race detector
+#   and SDK tests. Workspace pull requests come from Dependabot.
+# - Push to develop, pull request into main, nightly and on demand: all of the above plus
+#   integration and container conformance.
+# There is no push trigger on workspace: every workspace commit reaches develop through a pull
+# request, so a workspace push run tested the same commit twice.
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop, main, workspace]
   push:
-    branches: [workspace, develop]
+    branches: [develop]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -15,9 +23,11 @@ on:
 permissions:
   contents: read
 
+# Only a pull request run is superseded by a newer push. A develop or scheduled run is never
+# cancelled, so every integration commit gets a result.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   static:
@@ -96,6 +106,9 @@ jobs:
 
   integration:
     name: integration tests (PostgreSQL)
+    # develop tier: skipped on a pull request into develop or workspace, run on the push to
+    # develop, on a pull request into main, nightly and on demand.
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -109,6 +122,9 @@ jobs:
 
   conformance-container:
     name: conformance (container driver)
+    # develop tier: skipped on a pull request into develop or workspace, run on the push to
+    # develop, on a pull request into main, nightly and on demand.
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
