@@ -5,10 +5,13 @@ name: ci
 # conformance run needs /dev/kvm, so it runs nightly and on demand instead of per PR.
 #
 # Tiers (2026-12-11):
-# - Pull request into develop or workspace: vet, lint, build, unit tests with the race detector
-#   and SDK tests. Workspace pull requests come from Dependabot.
-# - Push to develop, pull request into main, nightly and on demand: all of the above plus
-#   integration and container conformance.
+# - Pull request into develop or workspace: vet, lint, build, unit tests, SDK tests, gitleaks and
+#   actionlint. Workspace pull requests come from Dependabot.
+# - Push to develop, pull request into main, nightly and on demand: all of the above plus the
+#   race detector on the unit tests, integration and container conformance.
+#
+# `PR gate` is the single check to require: it fails when any job failed or was cancelled, and
+# passes when every job passed or was skipped because its tier does not apply.
 # There is no push trigger on workspace: every workspace commit reaches develop through a pull
 # request, so a workspace push run tested the same commit twice.
 on:
@@ -64,7 +67,7 @@ jobs:
           args: --build-tags=integration,conformance,load,firecracker
 
   unit:
-    name: unit tests (race detector)
+    name: unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -74,7 +77,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test -race -count=1 ./...
+      # develop tier: the race detector runs everywhere except on a pull request into develop or
+      # workspace, where the plain run keeps the gate under 3 minutes.
+      - name: go test
+        env:
+          RACE: ${{ (github.event_name != 'pull_request' || github.base_ref == 'main') && '-race' || '' }}
+        run: go test ${RACE:+"$RACE"} -count=1 ./...
 
   sdk:
     name: SDK tests (TypeScript and Python)
@@ -162,3 +170,50 @@ jobs:
       - run: make fc-assets
       - run: make fc-test
       - run: make conformance DRIVER=firecracker
+
+  gitleaks:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The working tree with .gitleaks.toml, which lists the known false positives.
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/src" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            dir /src --config /src/.gitleaks.toml --no-banner --exit-code 1
+
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint (workflows + shellcheck of run blocks)
+        run: |
+          docker run --rm -v "$PWD:/repo" --workdir /repo \
+            rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
+            -color
+
+  gate:
+    name: PR gate
+    needs: [static, unit, sdk, integration, conformance-container, conformance-firecracker, gitleaks, actionlint]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A skipped job is fine: its tier does not apply to this run. A failed or cancelled one is not.
+      - name: Every job passed or did not apply
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          if [ "$FAILED" = "true" ]; then
+            echo "::error::a job failed or was cancelled"
+            exit 1
+          fi
