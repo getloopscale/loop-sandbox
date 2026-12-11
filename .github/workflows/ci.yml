@@ -4,10 +4,13 @@ name: ci
 # PostgreSQL, and the conformance suite against the container driver. The Firecracker
 # conformance run needs /dev/kvm, so it runs nightly and on demand instead of per PR.
 #
-# Tiers: a pull request into develop or main runs this gate; the push to develop runs it again
-# on the merge commit. There is no push trigger on workspace: every workspace commit reaches
-# develop through a pull request, so a workspace push run tested the same commit twice.
-# Pull requests into workspace (Dependabot) run it too, so an update is checked before it lands.
+# Tiers (2026-12-11):
+# - Pull request into develop or workspace: vet, lint, build, unit tests with the race detector
+#   and SDK tests. Workspace pull requests come from Dependabot.
+# - Push to develop, pull request into main, nightly and on demand: all of the above plus
+#   integration and container conformance.
+# There is no push trigger on workspace: every workspace commit reaches develop through a pull
+# request, so a workspace push run tested the same commit twice.
 on:
   pull_request:
     branches: [develop, main, workspace]
@@ -103,6 +106,9 @@ jobs:
 
   integration:
     name: integration tests (PostgreSQL)
+    # develop tier: skipped on a pull request into develop or workspace, run on the push to
+    # develop, on a pull request into main, nightly and on demand.
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -116,6 +122,9 @@ jobs:
 
   conformance-container:
     name: conformance (container driver)
+    # develop tier: skipped on a pull request into develop or workspace, run on the push to
+    # develop, on a pull request into main, nightly and on demand.
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
