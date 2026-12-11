@@ -3,11 +3,16 @@ name: ci
 # Gate for every change: static checks, unit tests, integration tests against a real
 # PostgreSQL, and the conformance suite against the container driver. The Firecracker
 # conformance run needs /dev/kvm, so it runs nightly and on demand instead of per PR.
+#
+# Tiers: a pull request into develop or main runs this gate; the push to develop runs it again
+# on the merge commit. There is no push trigger on workspace: every workspace commit reaches
+# develop through a pull request, so a workspace push run tested the same commit twice.
+# Pull requests into workspace (Dependabot) run it too, so an update is checked before it lands.
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop, main, workspace]
   push:
-    branches: [workspace, develop]
+    branches: [develop]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -15,9 +20,11 @@ on:
 permissions:
   contents: read
 
+# Only a pull request run is superseded by a newer push. A develop or scheduled run is never
+# cancelled, so every integration commit gets a result.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   static:
