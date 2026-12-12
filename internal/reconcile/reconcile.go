@@ -12,6 +12,8 @@ package reconcile
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -92,7 +94,7 @@ func (r *Reconciler) HandleJob(ctx context.Context, job queue.Job) error {
 	if !sb.Expired(r.clock.Now()) {
 		return nil // extended after enqueue — spare it (extend-race)
 	}
-	if err := r.driver.Destroy(ctx, runtime.SandboxID(sb.ID)); err != nil {
+	if err := r.teardown(ctx, sb); err != nil {
 		return err // leave the job reclaimable; consumer retries
 	}
 	if err := r.repo.Delete(ctx, sb.TenantID, sb.ID); err != nil {
@@ -147,7 +149,7 @@ func (r *Reconciler) ReconcileOrphans(ctx context.Context) (int, error) {
 // tearDownExited removes the runtime resources and the record of a sandbox whose container
 // is no longer running, and reports whether it did.
 func (r *Reconciler) tearDownExited(ctx context.Context, sb *domain.Sandbox) bool {
-	if err := r.driver.Destroy(ctx, runtime.SandboxID(sb.ID)); err != nil {
+	if err := r.teardown(ctx, sb); err != nil {
 		r.log.Error("reconcile: destroy of an exited sandbox failed", "sandbox", sb.ID, "error", err)
 		return false
 	}
@@ -158,6 +160,31 @@ func (r *Reconciler) tearDownExited(ctx context.Context, sb *domain.Sandbox) boo
 	r.log.Warn("reconcile: tore down a running sandbox whose container exited", "sandbox", sb.ID)
 	r.audit.Record(sb.TenantID, "system:reconciler", "sandbox.exited", "sandbox", sb.ID, "", r.clock.Now())
 	return true
+}
+
+// teardown removes the runtime resources of sb after saving it as destroyed. The reconciler
+// takes no lock the API shares, so the stored state is what tells a logs or metrics read,
+// whose agent call failed because of this teardown, that the sandbox is gone (#57, #60).
+// If the teardown fails the sandbox may still run, so it gets back the state it had.
+func (r *Reconciler) teardown(ctx context.Context, sb *domain.Sandbox) error {
+	prev := sb.State
+	if prev != domain.StateDestroyed {
+		if err := sb.TransitionTo(domain.StateDestroyed, r.clock.Now()); err != nil {
+			return err
+		}
+		if err := r.repo.Save(ctx, sb); err != nil {
+			return fmt.Errorf("mark sandbox %s destroyed: %w", sb.ID, err)
+		}
+	}
+	if err := r.driver.Destroy(ctx, runtime.SandboxID(sb.ID)); err != nil {
+		err = fmt.Errorf("driver destroy: %w", err)
+		sb.State = prev
+		if saveErr := r.repo.Save(context.WithoutCancel(ctx), sb); saveErr != nil {
+			return errors.Join(err, fmt.Errorf("restore sandbox %s state %s: %w", sb.ID, prev, saveErr))
+		}
+		return err
+	}
+	return nil
 }
 
 // RunProducer enqueues expired-destroy jobs on interval until ctx is cancelled.
