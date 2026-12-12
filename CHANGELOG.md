@@ -10,6 +10,7 @@ All notable changes to this project are recorded in this file. The format follow
 
 - `GET /v1/sandboxes/{id}/logs` and `GET /v1/sandboxes/{id}/metrics` answered 500 `internal_error` when the sandbox was destroyed while the read was in flight, because the agent failed as its container was torn down. They now answer 404 when the sandbox is gone. A failure on a sandbox that still exists is still returned as an error. (#52)
 - With more than one API replica, a logs or metrics read that raced a destroy handled by another replica still answered 500. The destroy now stores the sandbox as `destroyed` before the teardown starts, so a read that fails on any replica answers 404. If the teardown fails, the sandbox keeps the state it had. (#57)
+- A logs or metrics read that raced the reconciler's teardown of an expired sandbox, or of one whose container exited, answered 500. The reconciler now stores the sandbox as `destroyed` before the teardown, as the API's destroy does, so the read answers 404. If the teardown fails, the sandbox keeps the state it had and the job is retried. (#60)
 
 ## [0.3.0] - 2026-12-09
 
