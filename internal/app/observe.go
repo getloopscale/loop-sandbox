@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/getloopscale/loop-sandbox/internal/domain"
@@ -36,7 +37,7 @@ func (s *Service) SandboxLogs(ctx context.Context, actor Actor, sandboxID string
 	}
 	logs, err := ld.SandboxLogs(ctx, runtime.SandboxID(sandboxID), after, wait)
 	if err != nil {
-		return nil, s.mapRuntimeErr(err)
+		return nil, s.runtimeErrUnlessGone(ctx, actor, sandboxID, err)
 	}
 	return logs, nil
 }
@@ -52,7 +53,23 @@ func (s *Service) SandboxMetrics(ctx context.Context, actor Actor, sandboxID str
 	}
 	m, err := md.SandboxMetrics(ctx, runtime.SandboxID(sandboxID))
 	if err != nil {
-		return nil, s.mapRuntimeErr(err)
+		return nil, s.runtimeErrUnlessGone(ctx, actor, sandboxID, err)
 	}
 	return m, nil
+}
+
+// runtimeErrUnlessGone maps a driver error for a read of a sandbox's output. When
+// the driver failed because the sandbox was destroyed during the call, the agent's
+// error is a side effect of the teardown, so the answer is the one for any sandbox
+// that is gone.
+func (s *Service) runtimeErrUnlessGone(ctx context.Context, actor Actor, sandboxID string, err error) error {
+	mapped := s.mapRuntimeErr(err)
+	if ctx.Err() != nil {
+		return mapped // the caller left; a re-check on a dead context proves nothing
+	}
+	s.locks.lock("sb:" + sandboxID)()
+	if _, getErr := s.ownedSandbox(ctx, actor, sandboxID); errors.Is(getErr, domain.ErrNotFound) {
+		return fmt.Errorf("sandbox %s is gone: %w", sandboxID, domain.ErrNotFound)
+	}
+	return mapped
 }

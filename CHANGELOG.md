@@ -6,6 +6,10 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+### Fixed
+
+- `GET /v1/sandboxes/{id}/logs` and `GET /v1/sandboxes/{id}/metrics` answered 500 `internal_error` when the sandbox was destroyed while the read was in flight, because the agent failed as its container was torn down. They now answer 404 when the sandbox is gone. A failure on a sandbox that still exists is still returned as an error. (#52)
+
 ## [0.3.0] - 2026-12-09
 
 ### Removed
