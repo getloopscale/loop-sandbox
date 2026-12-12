@@ -147,3 +147,80 @@ func TestSandboxMetrics_racing_a_destroy_is_not_found(t *testing.T) {
 		t.Fatalf("SandboxMetrics = %v, want a wrapped domain.ErrNotFound", err)
 	}
 }
+
+// replicaDestroyDriver stands for the one runtime that every API replica drives. Its
+// Destroy holds the teardown open until the test releases it, and its logs read fails
+// with the agent's EOF once the teardown began, the way the container driver does.
+type replicaDestroyDriver struct {
+	*fake.Driver
+	began   chan struct{}
+	release chan struct{}
+}
+
+func (d *replicaDestroyDriver) Destroy(ctx context.Context, id runtime.SandboxID) error {
+	close(d.began)
+	<-d.release
+	return d.Driver.Destroy(ctx, id)
+}
+
+func (d *replicaDestroyDriver) SandboxLogs(context.Context, runtime.SandboxID, int64, time.Duration) (*runtime.SandboxLogs, error) {
+	<-d.began
+	return nil, errors.New("agent logs: EOF ()")
+}
+
+// #57: with two API replicas, the destroy runs on one and the logs read on the other,
+// so a lock inside one process orders nothing. The read fails while the record is
+// still stored and must answer not-found all the same.
+func TestSandboxLogs_racing_a_destroy_on_another_replica_is_not_found(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+	drv := &replicaDestroyDriver{Driver: fake.New(), began: make(chan struct{}), release: make(chan struct{})}
+	replicaA := app.NewService(store, drv, clock.Fixed{T: time.Unix(0, 0).UTC()}, &seqIDs{}, &fakeAudit{}, nil, nil)
+	replicaB := app.NewService(store, drv, clock.Fixed{T: time.Unix(0, 0).UTC()}, &seqIDs{}, &fakeAudit{}, nil, nil)
+	sb, err := replicaA.CreateSandbox(ctx, actorA, "", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
+	destroyed := make(chan error, 1)
+	go func() { destroyed <- replicaB.DestroySandbox(ctx, actorA, sb.ID) }()
+
+	_, err = replicaA.SandboxLogs(ctx, actorA, sb.ID, 0, 0)
+	close(drv.release) // the teardown on replica B ends only after the read answered
+
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("SandboxLogs on replica A = %v, want a wrapped domain.ErrNotFound", err)
+	}
+	if err := <-destroyed; err != nil {
+		t.Fatalf("DestroySandbox on replica B: %v", err)
+	}
+}
+
+// failingDestroyDriver cannot tear a sandbox down.
+type failingDestroyDriver struct{ *fake.Driver }
+
+func (failingDestroyDriver) Destroy(context.Context, runtime.SandboxID) error {
+	return errors.New("runtime unavailable")
+}
+
+// The destroy stores the destroyed state before the teardown (#57). When the teardown
+// fails the sandbox may still run, so it must keep the state it had.
+func TestDestroySandbox_failed_teardown_keeps_the_previous_state(t *testing.T) {
+	ctx := context.Background()
+	svc := app.NewService(memory.New(), failingDestroyDriver{Driver: fake.New()}, clock.Fixed{T: time.Unix(0, 0).UTC()}, &seqIDs{}, &fakeAudit{}, nil, nil)
+	sb, err := svc.CreateSandbox(ctx, actorA, "", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateSandbox: %v", err)
+	}
+
+	if err := svc.DestroySandbox(ctx, actorA, sb.ID); err == nil {
+		t.Fatal("DestroySandbox = nil, want the driver error")
+	}
+
+	got, err := svc.GetSandbox(ctx, actorA, sb.ID)
+	if err != nil {
+		t.Fatalf("GetSandbox: %v", err)
+	}
+	if got.State != domain.StateRunning {
+		t.Fatalf("state after a failed destroy = %q, want %q", got.State, domain.StateRunning)
+	}
+}
