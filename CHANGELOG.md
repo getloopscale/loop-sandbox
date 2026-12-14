@@ -6,6 +6,13 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+### Fixed
+
+- `POST /v1/sandboxes` answered 500 `internal_error` when the container driver could not pull the image of the sandbox. It now answers `image_pull_failed` with the image in the message: 502 when the registry has no such image or refused access to it, and 503 when the pull failed for another reason and a retry can succeed. A pull that failed after the daemon accepted it was read as a success, and the create then failed later on the missing image; it now gets the same answer. (#71)
+- The Helm chart rendered an install that never became healthy with `driver: firecracker`: the worker exits at startup with that driver, and the API found no Firecracker assets or `/dev/kvm` in its pod. The chart now runs the `container` driver only and fails the render for any other value with a message that says why. (#66)
+
 ## [0.4.0] - 2026-12-14
 
 ### Changed

@@ -5,8 +5,8 @@ name: ci
 # conformance run needs /dev/kvm, so it runs nightly and on demand instead of per PR.
 #
 # Tiers (2026-12-11):
-# - Pull request into develop or workspace: vet, lint, build, unit tests, SDK tests, gitleaks and
-#   actionlint. Workspace pull requests come from Dependabot.
+# - Pull request into develop or workspace: vet, lint, build, unit tests, SDK tests, the Helm
+#   chart check, gitleaks and actionlint. Workspace pull requests come from Dependabot.
 # - Push to develop, pull request into main, nightly and on demand: all of the above plus the
 #   race detector on the unit tests, integration and container conformance.
 #
@@ -120,6 +120,17 @@ jobs:
           python -m pip install -e '.[test]'
           python -m pytest -q
 
+  chart:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The hosted runner image ships helm.
+      - run: make helm-lint
+
   integration:
     name: integration tests (PostgreSQL)
     # develop tier: skipped on a pull request into develop or workspace, run on the push to
@@ -209,7 +220,7 @@ jobs:
 
   gate:
     name: PR gate
-    needs: [static, unit, sdk, integration, conformance-container, conformance-firecracker, gitleaks, actionlint]
+    needs: [static, unit, sdk, chart, integration, conformance-container, conformance-firecracker, gitleaks, actionlint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

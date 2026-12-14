@@ -24,8 +24,9 @@ vet:
 lint:
 	golangci-lint run --build-tags=fakedriver ./...
 
-helm-lint:
+helm-lint: ## helm lint, and render the chart for each driver value
 	helm lint $(CHART)
+	./scripts/chart-check.sh
 
 build:
 	CGO_ENABLED=0 go build -o bin/api ./cmd/api

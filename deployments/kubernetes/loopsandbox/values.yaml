@@ -3,9 +3,10 @@ image:
   tag: dev
   pullPolicy: IfNotPresent
 
-# Runtime driver of the API and the worker: container (a hardened container on the
-# node's Docker daemon) or firecracker (microVMs, API only, needs /dev/kvm). There is
-# no fake driver in the image.
+# Runtime driver of the API and the worker. The chart runs only container (a hardened
+# container on the node's Docker daemon) and refuses any other value. The firecracker
+# driver needs /dev/kvm and its assets on the node and runs without a separate worker:
+# run its API outside this chart. There is no fake driver in the image.
 driver: container
 # The container driver talks to the node's Docker daemon through this socket. Whoever
 # controls the API controls the node through it: run code you do not trust with the
