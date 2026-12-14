@@ -10,7 +10,10 @@ RELEASE="lsb"
 
 up() {
   if ! k3d cluster list | grep -q "^${CLUSTER}\b"; then
-    k3d cluster create "${CLUSTER}" --wait
+    # The chart runs the container driver, which needs a Docker daemon on the
+    # node: share the host's.
+    k3d cluster create "${CLUSTER}" --wait \
+      --volume /var/run/docker.sock:/var/run/docker.sock@all
   fi
   docker build -t "${IMAGE}" .
   k3d image import "${IMAGE}" -c "${CLUSTER}"

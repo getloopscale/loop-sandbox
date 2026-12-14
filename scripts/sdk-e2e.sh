@@ -41,7 +41,10 @@ done
 
 echo "==> [2/6] build binaries"
 cd "$ROOT"
-go build -o bin/api ./cmd/api
+# The fake driver exists only in a build with the fakedriver tag.
+API_TAGS=""
+if [ "$DRIVER" = "fake" ]; then API_TAGS="fakedriver"; fi
+go build -tags "$API_TAGS" -o bin/api ./cmd/api
 go build -o bin/sandboxctl ./cmd/sandboxctl
 if [ "$DRIVER" = "container" ]; then
   # Sandboxes run the agent, which processes, logs, watches and sessions need.

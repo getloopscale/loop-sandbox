@@ -3,6 +3,15 @@ image:
   tag: dev
   pullPolicy: IfNotPresent
 
+# Runtime driver of the API and the worker: container (a hardened container on the
+# node's Docker daemon) or firecracker (microVMs, API only, needs /dev/kvm). There is
+# no fake driver in the image.
+driver: container
+# The container driver talks to the node's Docker daemon through this socket. Whoever
+# controls the API controls the node through it: run code you do not trust with the
+# firecracker driver instead.
+dockerSocket: /var/run/docker.sock
+
 api:
   replicas: 1
   port: 8080

@@ -23,6 +23,12 @@ spec:
               value: ":{{ .Values.api.port }}"
             - name: DATABASE_URL
               value: "postgres://{{ .Values.postgres.user }}:{{ .Values.postgres.password }}@{{ .Release.Name }}-postgres:5432/{{ .Values.postgres.database }}?sslmode=disable"
+            - name: LOOPSANDBOX_DRIVER
+              value: {{ required "driver is required: container or firecracker" .Values.driver | quote }}
+            {{- if eq .Values.driver "container" }}
+            - name: DOCKER_HOST
+              value: "unix://{{ .Values.dockerSocket }}"
+            {{- end }}
           ports:
             - containerPort: {{ .Values.api.port }}
           readinessProbe:
@@ -37,6 +43,21 @@ spec:
               port: {{ .Values.api.port }}
             initialDelaySeconds: 5
             periodSeconds: 10
+          {{- if eq .Values.driver "container" }}
+          # The Docker socket is owned by root on the node.
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: docker-socket
+              mountPath: {{ .Values.dockerSocket }}
+          {{- end }}
+      {{- if eq .Values.driver "container" }}
+      volumes:
+        - name: docker-socket
+          hostPath:
+            path: {{ .Values.dockerSocket }}
+            type: Socket
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
