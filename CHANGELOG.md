@@ -6,9 +6,12 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
 ### Changed
 
 - **BREAKING:** `LOOPSANDBOX_DRIVER` has no default. The API and the worker stop at startup when it is empty or unknown, and the error lists the valid drivers. An install that left it unset ran the fake driver: set it to `container` or `firecracker`. The Helm chart now runs the API and the worker with `driver: container` and mounts the node's Docker socket. (#62)
+- The TypeScript and Python SDKs are licensed under the MIT License, starting with `loopsandbox` 0.1.2 on npm and PyPI. They declared no license that let anyone use them since 0.2.0, and the published 0.1.1 still says Apache-2.0. The rest of the repository stays proprietary. (#67)
 
 ### Security
 

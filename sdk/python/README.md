@@ -53,4 +53,4 @@ The [repository README](https://github.com/getloopscale/loop-sandbox#sdks) has t
 
 ## License
 
-Proprietary. All rights reserved. See [LICENSE](./LICENSE).
+MIT. See [LICENSE](./LICENSE).
