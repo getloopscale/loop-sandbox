@@ -21,10 +21,11 @@ type Repository interface {
 	// row is not an error (idempotent).
 	Delete(ctx context.Context, tenantID, id string) error
 
-	// ListExpired returns up to limit non-destroyed sandboxes whose ExpiresAt is
-	// before now, across all tenants — the reconciler's work list (M4). It is
-	// deliberately tenant-agnostic (the reconciler is a system actor) but ordered
-	// so work is bounded; the query is indexed by (state, expires_at).
+	// ListExpired returns up to limit sandboxes whose ExpiresAt is before now, in any
+	// state, across all tenants, oldest expiry first. It is the reconciler's work list
+	// (M4), so it is tenant-agnostic. A sandbox stored as destroyed is listed too: its
+	// destroy saved that state and stopped before the teardown, so its runtime
+	// resources may still exist (#65).
 	ListExpired(ctx context.Context, now time.Time, limit int) ([]*Sandbox, error)
 
 	// List returns one page of the tenant's sandboxes that match q, newest first

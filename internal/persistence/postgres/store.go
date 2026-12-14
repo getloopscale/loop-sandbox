@@ -157,12 +157,13 @@ func (s *Store) ListIdle(ctx context.Context, now time.Time, limit int) ([]*doma
 
 var _ domain.ActivityStore = (*Store)(nil)
 
-// ListExpired returns non-destroyed sandboxes past their TTL (reconciler work list).
+// ListExpired returns the sandboxes past their TTL, destroyed ones included (reconciler
+// work list). A destroyed row is one whose destroy stopped before the teardown (#65).
 func (s *Store) ListExpired(ctx context.Context, now time.Time, limit int) ([]*domain.Sandbox, error) {
 	const q = `
 		SELECT ` + sandboxColumns + `
 		FROM sandboxes
-		WHERE state <> 'destroyed' AND expires_at IS NOT NULL AND expires_at < $1
+		WHERE expires_at IS NOT NULL AND expires_at < $1
 		ORDER BY expires_at ASC LIMIT $2`
 	rows, err := s.pool.Query(ctx, q, now, limit)
 	if err != nil {
