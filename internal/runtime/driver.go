@@ -27,6 +27,22 @@ var ErrInvalidRequest = errors.New("invalid runtime request")
 // it into a message that names the field.
 var ErrImageNotAllowed = fmt.Errorf("%w: image not allowed", ErrInvalidRequest)
 
+// ImagePullError is returned by Create when the driver could not pull the image
+// of the sandbox. Missing is true when the registry answered that it has no such
+// image or refused access to it, which a retry does not fix. The API layer turns
+// it into an answer that names the image instead of an internal error.
+type ImagePullError struct {
+	Image   string
+	Missing bool
+	Err     error
+}
+
+func (e *ImagePullError) Error() string {
+	return fmt.Sprintf("pull image %q: %v", e.Image, e.Err)
+}
+
+func (e *ImagePullError) Unwrap() error { return e.Err }
+
 // ErrFileNotFound is returned by ReadFile when the path does not exist. The
 // application layer maps it to 404.
 var ErrFileNotFound = errors.New("file not found")
