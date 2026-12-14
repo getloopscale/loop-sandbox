@@ -6,6 +6,10 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+### Fixed
+
+- The Helm chart rendered an install that never became healthy with `driver: firecracker`: the worker exits at startup with that driver, and the API found no Firecracker assets or `/dev/kvm` in its pod. The chart now runs the `container` driver only and fails the render for any other value with a message that says why. (#66)
+
 ## [0.4.0] - 2026-12-14
 
 ### Changed
