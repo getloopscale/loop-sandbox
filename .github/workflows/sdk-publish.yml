@@ -1,40 +1,47 @@
 name: sdk-publish
 
-# Publishes the SDKs: sdk/javascript to npm and sdk/python to PyPI, both as "loopsandbox".
+# Releases the SDKs: sdk/javascript to npm and sdk/python to PyPI, both as "loopsandbox".
 #
-# A tag sdk-v<version> publishes both, and must name the version of both packages.
-# A manual run publishes one registry or both from the chosen ref.
+# A tag sdk-v<version> releases both, and must name the version of both packages.
+# A manual run releases to one registry or both from the chosen ref.
 #
 # No token is stored. Each registry trusts this workflow file by OIDC (trusted
-# publishing), which is set up once on the registry for the package:
-#   npm:  package settings, Trusted Publisher, this repository and "sdk-publish.yml"
-#   PyPI: project settings, Publishing, this repository and "sdk-publish.yml"
+# publishing), set up once on the registry for the package:
+#   npm:  trusted publisher for getloopscale/loop-sandbox, workflow "sdk-publish.yml",
+#         environment "npm", allowed to stage
+#   PyPI: trusted publisher for getloopscale/loop-sandbox, workflow "sdk-publish.yml",
+#         environment "pypi"
+#
+# npm gets a STAGED version, not a published one. Nobody can install it until a
+# maintainer runs `npm stage approve` with a security key.
+#
+# Tests and builds run in jobs without `id-token: write`. The jobs that hold the OIDC
+# token only download the built files and upload them, so no project code runs there.
 on:
   push:
     tags: ["sdk-v*"]
   workflow_dispatch:
     inputs:
       registry:
-        description: Where to publish
+        description: Where to release
         type: choice
         options: [both, npm, pypi]
         default: both
 
 permissions: {}
 
-# A publish must never be cancelled halfway.
+# A release must never be cancelled halfway.
 concurrency:
   group: sdk-publish
   cancel-in-progress: false
 
 jobs:
-  npm:
+  npm-build:
     if: github.event_name == 'push' || inputs.registry != 'pypi'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write # trusted publishing and provenance
     defaults:
       run:
         working-directory: sdk/javascript
@@ -42,10 +49,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      # No `registry-url`: setup-node would write an npmrc that names NODE_AUTH_TOKEN,
+      # and npm prefers a token over OIDC when one is present.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
       - name: Refuse a tag that does not name the package version
         if: github.event_name == 'push'
@@ -57,21 +65,65 @@ jobs:
             echo "::error::tag ${TAG} does not match package.json version ${version}"
             exit 1
           fi
-      # Trusted publishing needs npm 11.5.1 or newer.
-      - run: npm install -g npm@11.21.2
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npm publish --access public
+      - name: Pack the tarball
+        run: |
+          mkdir -p "${RUNNER_TEMP}/npm-pack"
+          npm pack --pack-destination "${RUNNER_TEMP}/npm-pack"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-pack/*.tgz
+          if-no-files-found: error
+          retention-days: 7
 
-  pypi:
+  npm-stage:
+    needs: npm-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      id-token: write # trusted publishing and provenance
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # `npm stage` needs npm 11.15 or later, and the one bundled with Node may be older.
+      - run: npm install --global npm@11.21.3 # zizmor: ignore[adhoc-packages] bootstraps npm itself
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/npm-pack
+      - name: Stage the package on npm
+        run: |
+          tarball="$(find "${RUNNER_TEMP}/npm-pack" -name '*.tgz' -print -quit)"
+          [ -n "${tarball}" ] || { echo "::error::no tarball was downloaded"; exit 1; }
+          version="$(tar -xOzf "${tarball}" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+          # npm refuses to stage a prerelease without a tag, so 0.2.0-rc.1 goes to "rc".
+          case "${version}" in
+            *-*) prerelease="${version#*-}"; dist_tag="${prerelease%%.*}" ;;
+            *) dist_tag=latest ;;
+          esac
+          npm stage publish "${tarball}" --access public --provenance --tag "${dist_tag}"
+          {
+            echo "## loopsandbox ${version} staged on npm (${dist_tag})"
+            echo
+            echo "It cannot be installed until a maintainer approves it:"
+            echo
+            echo '    npm stage list loopsandbox'
+            echo '    npm stage approve <stage-id>'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  pypi-build:
     if: github.event_name == 'push' || inputs.registry != 'npm'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write # trusted publishing
     defaults:
       run:
         working-directory: sdk/python
@@ -95,6 +147,25 @@ jobs:
       - run: python -m pip install build "pytest>=7" "pyyaml>=6"
       - run: python -m pytest -q --ignore=tests/test_contract_live.py --ignore=tests/test_deployment_live.py
       - run: python -m build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pypi-dist
+          path: sdk/python/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  pypi-publish:
+    needs: pypi-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pypi-dist
+          path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: sdk/python/dist
+          packages-dir: dist/
