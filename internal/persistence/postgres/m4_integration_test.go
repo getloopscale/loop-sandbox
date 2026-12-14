@@ -1,4 +1,4 @@
-//go:build integration
+//go:build integration && fakedriver
 
 package postgres_test
 

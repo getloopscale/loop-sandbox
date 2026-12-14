@@ -1,4 +1,4 @@
-//go:build load
+//go:build load && fakedriver
 
 // The load test asserts wall-clock latency SLOs under 200-way concurrency, so its
 // result depends on how busy the machine is. It runs through `make load-test`, on a

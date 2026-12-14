@@ -1,7 +1,13 @@
+//go:build fakedriver
+
 // Package fake is an in-memory Driver implementation for tests and the M0 walking
 // skeleton. It proves the domain → Driver boundary without any real runtime. M3
 // adds a minimal in-memory filesystem and a tiny exec (echo/cat) so the API layer
 // can be exercised without Docker.
+//
+// The package builds only with the fakedriver tag. It isolates nothing, and with
+// sessions allowed it runs commands on the host, so a server binary built without
+// the tag cannot select it (see selectDriver in cmd/api and cmd/worker).
 package fake
 
 import (
