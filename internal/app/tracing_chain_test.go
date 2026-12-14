@@ -1,3 +1,5 @@
+//go:build fakedriver
+
 package app_test
 
 import (

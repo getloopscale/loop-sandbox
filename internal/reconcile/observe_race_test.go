@@ -1,3 +1,5 @@
+//go:build fakedriver
+
 package reconcile_test
 
 import (

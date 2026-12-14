@@ -1,5 +1,5 @@
 // Command api is the LoopSandbox control-plane HTTP API (M0 walking skeleton).
-// Composition root: wires the PostgreSQL repository + fake driver into the service.
+// Composition root: wires the PostgreSQL repository + the selected runtime driver into the service.
 package main
 
 import (
@@ -13,9 +13,11 @@ import (
 	"github.com/getloopscale/loop-sandbox/internal/secretbox"
 	"github.com/getloopscale/loop-sandbox/internal/signedurl"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,7 +45,6 @@ import (
 	tcplan "github.com/getloopscale/loop-sandbox/internal/plan"
 	"github.com/getloopscale/loop-sandbox/internal/runtime"
 	"github.com/getloopscale/loop-sandbox/internal/runtime/container"
-	"github.com/getloopscale/loop-sandbox/internal/runtime/fake"
 	"github.com/getloopscale/loop-sandbox/internal/runtime/firecracker"
 	"github.com/getloopscale/loop-sandbox/internal/scan"
 	"github.com/getloopscale/loop-sandbox/internal/templates"
@@ -112,7 +113,7 @@ func run(logger *slog.Logger) error {
 	auditSink := audit.NewSink(store, 256, logger)
 	defer auditSink.Close()
 
-	driver, err := selectDriver(envOr("LOOPSANDBOX_DRIVER", "fake"))
+	driver, err := selectDriver(os.Getenv("LOOPSANDBOX_DRIVER"))
 	if err != nil {
 		return fmt.Errorf("select driver: %w", err)
 	}
@@ -441,13 +442,13 @@ func parseEd25519Keys(csv string) ([]ed25519.PublicKey, error) {
 	return keys, nil
 }
 
-// selectDriver picks the runtime driver by name. "fake" is the default (no host
-// runtime needed — used in k3d nodes without a reachable Docker daemon and in
-// tests); "container" creates hardened Docker containers on the node (M2).
+// selectDriver picks the runtime driver by name. There is no default: an empty or
+// unknown name is an error that lists the drivers this binary was built with.
+// "container" creates hardened Docker containers on the node (M2); "firecracker"
+// boots microVMs (M6). The test-only fake driver exists only in a build with the
+// fakedriver tag (driver_fake.go).
 func selectDriver(name string) (runtime.Driver, error) {
 	switch name {
-	case "fake":
-		return fake.New(), nil
 	case "container":
 		// The official template images form the default allow-list so tenants can
 		// launch any vetted template out of the box (M5).
@@ -467,10 +468,20 @@ func selectDriver(name string) (runtime.Driver, error) {
 			}
 		}
 		return fc, nil
-	default:
-		return nil, fmt.Errorf("unknown driver %q (want fake|container|firecracker)", name)
 	}
+	if build, ok := taggedDrivers[name]; ok {
+		return build()
+	}
+	valid := strings.Join(append([]string{"container", "firecracker"}, slices.Sorted(maps.Keys(taggedDrivers))...), "|")
+	if name == "" {
+		return nil, fmt.Errorf("LOOPSANDBOX_DRIVER is not set (want %s)", valid)
+	}
+	return nil, fmt.Errorf("unknown driver %q in LOOPSANDBOX_DRIVER (want %s)", name, valid)
 }
+
+// taggedDrivers holds drivers compiled in only by a build tag. A production build
+// leaves it empty.
+var taggedDrivers = map[string]func() (runtime.Driver, error){}
 
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {

@@ -6,6 +6,14 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING:** `LOOPSANDBOX_DRIVER` has no default. The API and the worker stop at startup when it is empty or unknown, and the error lists the valid drivers. An install that left it unset ran the fake driver: set it to `container` or `firecracker`. The Helm chart now runs the API and the worker with `driver: container` and mounts the node's Docker socket. (#62)
+
+### Security
+
+- The `api` and `worker` binaries no longer contain the fake driver, and it is no longer the default. That driver isolates nothing, reported every sandbox as running, and with `LOOPSANDBOX_ALLOW_UNSAFE_FAKE_SESSIONS=1` ran sessions, PTYs and streaming exec as processes on the host. It now builds only with `-tags fakedriver`, for tests. (#62)
+
 ### Fixed
 
 - `GET /v1/sandboxes/{id}/logs` and `GET /v1/sandboxes/{id}/metrics` answered 500 `internal_error` when the sandbox was destroyed while the read was in flight, because the agent failed as its container was torn down. They now answer 404 when the sandbox is gone. A failure on a sandbox that still exists is still returned as an error. (#52)

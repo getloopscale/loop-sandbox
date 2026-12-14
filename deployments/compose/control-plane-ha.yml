@@ -26,8 +26,15 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:postgres@pg:5432/loopsandbox?sslmode=disable
       LOOPSANDBOX_AUTH: standalone
-      LOOPSANDBOX_DRIVER: fake
+      # Both replicas create sandboxes on this host's Docker daemon. The fake driver
+      # is not in the image: it is built only with the fakedriver tag, for tests.
+      LOOPSANDBOX_DRIVER: container
       LOOPSANDBOX_ADDR: ":8080"
+      DOCKER_HOST: "unix:///var/run/docker.sock"
+    # The Docker socket is owned by root; access to it is root on this host already.
+    user: "0:0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
 
   api-2:
     <<: *api

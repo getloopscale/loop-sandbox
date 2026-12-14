@@ -22,17 +22,20 @@ and through TypeScript and Python SDKs.
 
 ## Runtime drivers
 
-`LOOPSANDBOX_DRIVER` selects how a sandbox is isolated.
+`LOOPSANDBOX_DRIVER` selects how a sandbox is isolated. It has no default: the API and the worker
+refuse to start when it is empty or names a driver they were not built with.
 
 | Driver | Isolation | Requirements |
 | --- | --- | --- |
-| `fake` (default) | None. Sandboxes and their files live in the memory of the API process. For tests and local API development. | Nothing |
 | `container` | A hardened Docker container: non-root user, all capabilities dropped, `no-new-privileges`, read-only root filesystem, no network, CPU, memory and PID limits. | A Docker daemon |
 | `firecracker` | A Firecracker microVM, with exec and file operations served by `lsb-agent` over vsock. | `/dev/kvm` and the assets fetched by `make fc-assets` |
 
-The standalone worker accepts `fake` and `container`. The `firecracker` driver keeps its microVMs in
+The standalone worker accepts `container`. The `firecracker` driver keeps its microVMs in
 the memory of the API process, so with that driver the API runs the worker loops itself and you
 start no separate worker.
+
+The tests use a `fake` driver that isolates nothing. It is compiled only with `-tags fakedriver`,
+so the published image and a plain `go build` do not contain it.
 
 Drivers do not support the same operations. `GET /v1/capabilities` reports what the running
 deployment supports, and a route outside that list answers 501. The table is the result of
@@ -279,7 +282,7 @@ The API and the worker read their configuration from environment variables.
 | --- | --- | --- |
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/loopsandbox?sslmode=disable` | PostgreSQL connection string. |
 | `LOOPSANDBOX_ADDR` | `:8080` | API listen address. |
-| `LOOPSANDBOX_DRIVER` | `fake` | Runtime driver: `fake`, `container` or `firecracker`. |
+| `LOOPSANDBOX_DRIVER` | none, required | Runtime driver: `container` or `firecracker`. |
 | `LOOPSANDBOX_AUTH` | `standalone` | `standalone` authenticates API keys. `loopscale` verifies a signed edge forward plus a JWT and needs the `LOOPSANDBOX_LOOPSCALE_*` variables. `gateway` trusts a gateway that authenticated the caller: see the two rows below. |
 | `LOOPSANDBOX_GATEWAY_PUBKEYS` | none | With `LOOPSANDBOX_AUTH=gateway`: comma-separated base64 Ed25519 public keys of the gateway. The sandbox accepts the tenant and the user of a request one of them signed, with the headers `X-Loop-Runtime-{User-ID,Tenant,Timestamp,Nonce,Signature}`. Whoever holds the private key acts as any tenant, so expose the API only to the gateway. |
 | `LOOPSANDBOX_GATEWAY_TENANT_PLAN` | `starter` | With `LOOPSANDBOX_AUTH=gateway`: plan of a tenant created on its first request. A tenant that exists keeps its plan. |
@@ -308,7 +311,7 @@ The API and the worker read their configuration from environment variables.
 ## Development
 
 ```sh
-make test              # unit and end-to-end tests, no Docker needed
+make test              # unit and end-to-end tests, with and without -tags fakedriver, no Docker needed
 make test-integration  # integration tests against a real PostgreSQL (needs Docker)
 make conformance       # black-box conformance suite against a driver (DRIVER=container|firecracker)
 make load-test         # latency checks under concurrency; run on a quiet machine

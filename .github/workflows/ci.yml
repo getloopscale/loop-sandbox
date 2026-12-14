@@ -55,8 +55,12 @@ jobs:
           go mod tidy
           go mod vendor
           git diff --exit-code -- go.mod go.sum vendor
+      # The fakedriver tag builds the in-memory test driver. Production binaries are
+      # built and vetted without it, so both sets of files are checked.
       - name: Vet (all build tags)
-        run: go vet -tags=integration,conformance,load,firecracker ./...
+        run: |
+          go vet -tags=integration,conformance,load,firecracker ./...
+          go vet -tags=integration,conformance,load,firecracker,fakedriver ./...
       - name: Build
         run: go build ./...
       - name: Build without the vendor directory
@@ -64,7 +68,7 @@ jobs:
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
-          args: --build-tags=integration,conformance,load,firecracker
+          args: --build-tags=integration,conformance,load,firecracker,fakedriver
 
   unit:
     name: unit tests
@@ -82,7 +86,11 @@ jobs:
       - name: go test
         env:
           RACE: ${{ (github.event_name != 'pull_request' || github.base_ref == 'main') && '-race' || '' }}
-        run: go test ${RACE:+"$RACE"} -count=1 ./...
+        # Without the tag: the production build, including the check that cmd/api and
+        # cmd/worker do not link the fake driver. With it: every test that uses the fake.
+        run: |
+          go test ${RACE:+"$RACE"} -count=1 ./...
+          go test ${RACE:+"$RACE"} -count=1 -tags=fakedriver ./...
 
   sdk:
     name: SDK tests (TypeScript and Python)
