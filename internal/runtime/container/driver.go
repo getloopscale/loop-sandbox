@@ -2,6 +2,7 @@ package container
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -307,13 +308,40 @@ func (d *Driver) ensureImage(ctx context.Context, ref string) error {
 	}
 	rc, err := d.cli.ImagePull(ctx, ref, image.PullOptions{})
 	if err != nil {
-		return fmt.Errorf("image pull: %w", err)
+		return &runtime.ImagePullError{Image: ref, Missing: imageMissing(err), Err: err}
 	}
 	defer func() { _ = rc.Close() }()
-	if _, err := io.Copy(io.Discard, rc); err != nil {
-		return fmt.Errorf("image pull drain: %w", err)
+	if err := drainPull(rc); err != nil {
+		return &runtime.ImagePullError{Image: ref, Err: err}
 	}
 	return nil
+}
+
+// imageMissing reports whether the daemon said the registry has no such image or
+// refused access to it. A retry does not change either answer.
+func imageMissing(err error) bool {
+	return errdefs.IsNotFound(err) || errdefs.IsUnauthorized(err) || errdefs.IsPermissionDenied(err)
+}
+
+// drainPull reads the progress stream of a pull to its end. The daemon answers
+// 200 once the pull starts, so a failure after that arrives as an "error" field
+// in the stream and not as the status of the response.
+func drainPull(r io.Reader) error {
+	dec := json.NewDecoder(r)
+	for {
+		var msg struct {
+			Error string `json:"error"`
+		}
+		if err := dec.Decode(&msg); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return fmt.Errorf("read the pull progress: %w", err)
+		}
+		if msg.Error != "" {
+			return errors.New(msg.Error)
+		}
+	}
 }
 
 var _ runtime.Driver = (*Driver)(nil)
