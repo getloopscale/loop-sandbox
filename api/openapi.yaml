@@ -113,6 +113,16 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The image of the sandbox could not be pulled because its registry has no such image or refused access to it (code `image_pull_failed`). The message names the image. A retry gets the same answer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: The image of the sandbox could not be pulled for another reason, such as a registry that could not be reached (code `image_pull_failed`). The message names the image. A later retry can succeed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /v1/sandboxes/{id}:
     parameters:
       - $ref: '#/components/parameters/SandboxId'

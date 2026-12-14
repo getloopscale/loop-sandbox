@@ -20,6 +20,7 @@ import (
 	"github.com/getloopscale/loop-sandbox/internal/app"
 	"github.com/getloopscale/loop-sandbox/internal/auth"
 	"github.com/getloopscale/loop-sandbox/internal/domain"
+	"github.com/getloopscale/loop-sandbox/internal/runtime"
 	"github.com/getloopscale/loop-sandbox/internal/templates"
 )
 
@@ -302,7 +303,20 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	var invalid *domain.ValidationError
 	var secretGone *app.SecretUnavailableError
 	var liveLimit *app.LiveSandboxLimitError
+	var pull *runtime.ImagePullError
 	switch {
+	case errors.As(err, &pull):
+		// The cause goes to the log; the caller gets the image and whether a retry
+		// can help.
+		slog.Warn("sandbox image pull failed", "image", pull.Image, "error", pull.Err,
+			"request_id", w.Header().Get("X-Request-ID"))
+		if pull.Missing {
+			writeError(w, http.StatusBadGateway, "image_pull_failed",
+				fmt.Sprintf("the sandbox image %q could not be pulled: the registry has no such image or refused access to it", pull.Image))
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "image_pull_failed",
+				fmt.Sprintf("the sandbox image %q could not be pulled; try again later", pull.Image))
+		}
 	case errors.As(err, &invalid):
 		// A validation message is written for the caller and names the field.
 		writeError(w, http.StatusBadRequest, "invalid_request", invalid.Error())
