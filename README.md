@@ -353,4 +353,5 @@ Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 
-Proprietary. All rights reserved. See [LICENSE](./LICENSE).
+Proprietary. All rights reserved. See [LICENSE](./LICENSE). The TypeScript and Python SDKs in
+`sdk/javascript` and `sdk/python` are licensed under the MIT License.
