@@ -531,6 +531,18 @@ func (s *Service) DestroySandbox(ctx context.Context, actor Actor, id string) er
 	if err != nil {
 		return err
 	}
+	// Record the destroy before the teardown starts. The lock above holds only in this
+	// process, so the stored state is what tells a read on another API replica, whose
+	// agent call failed because of the teardown, that the sandbox is gone (#57).
+	prev := sb.State
+	if prev != domain.StateDestroyed {
+		if err := sb.TransitionTo(domain.StateDestroyed, s.clock.Now()); err != nil {
+			return err
+		}
+		if err := s.repo.Save(ctx, sb); err != nil {
+			return fmt.Errorf("mark sandbox %s destroyed: %w", id, err)
+		}
+	}
 	// Close any computer-use browser session so it does not outlive the sandbox (M18).
 	s.closeBrowser(sb.ID)
 	// Detach any durable volumes FIRST so their data survives destroy and they can be
@@ -538,7 +550,14 @@ func (s *Service) DestroySandbox(ctx context.Context, actor Actor, id string) er
 	// ephemeral sandbox is torn down.
 	s.detachSandboxVolumes(ctx, actor.TenantID, sb.ID)
 	if err := s.driver.Destroy(ctx, runtime.SandboxID(sb.ID)); err != nil {
-		return fmt.Errorf("driver destroy: %w", err)
+		err = fmt.Errorf("driver destroy: %w", err)
+		// The sandbox may still run: put back the state it had, so it stays usable and
+		// the reconciler still finds it when it expires.
+		sb.State = prev
+		if saveErr := s.repo.Save(context.WithoutCancel(ctx), sb); saveErr != nil {
+			return errors.Join(err, fmt.Errorf("restore sandbox %s state %s: %w", id, prev, saveErr))
+		}
+		return err
 	}
 	if err := s.repo.Delete(ctx, actor.TenantID, id); err != nil {
 		return err

@@ -11,8 +11,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,7 +27,6 @@ import (
 	"github.com/getloopscale/loop-sandbox/internal/persistence/postgres"
 	"github.com/getloopscale/loop-sandbox/internal/runtime"
 	"github.com/getloopscale/loop-sandbox/internal/runtime/container"
-	"github.com/getloopscale/loop-sandbox/internal/runtime/fake"
 	"github.com/getloopscale/loop-sandbox/internal/tracing"
 	"github.com/getloopscale/loop-sandbox/internal/worker"
 )
@@ -42,7 +44,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	driver, err := selectDriver(envOr("LOOPSANDBOX_DRIVER", "fake"))
+	driver, err := selectDriver(os.Getenv("LOOPSANDBOX_DRIVER"))
 	if err != nil {
 		return err
 	}
@@ -117,22 +119,31 @@ func intervalFromEnv() (time.Duration, error) {
 	return d, nil
 }
 
-// selectDriver picks the runtime driver. An unknown name is an error: falling back
-// to the fake driver would make the worker report sandboxes destroyed while they
-// keep running.
+// selectDriver picks the runtime driver. There is no default, and an empty or
+// unknown name is an error: a worker that guessed a driver would report sandboxes
+// destroyed while they keep running. The test-only fake driver exists only in a
+// build with the fakedriver tag (driver_fake.go).
 func selectDriver(name string) (runtime.Driver, error) {
 	switch name {
 	case "container":
 		return container.NewFromEnv(envOr("LOOPSANDBOX_SANDBOX_IMAGE", "busybox:latest"))
-	case "fake":
-		return fake.New(), nil
 	case "firecracker":
 		return nil, fmt.Errorf("the firecracker driver keeps its microVMs in the API process; " +
 			"run the API with LOOPSANDBOX_DRIVER=firecracker and no separate worker, it runs these loops itself")
-	default:
-		return nil, fmt.Errorf("unknown driver %q (want fake|container)", name)
 	}
+	if build, ok := taggedDrivers[name]; ok {
+		return build()
+	}
+	valid := strings.Join(append([]string{"container"}, slices.Sorted(maps.Keys(taggedDrivers))...), "|")
+	if name == "" {
+		return nil, fmt.Errorf("LOOPSANDBOX_DRIVER is not set (want %s)", valid)
+	}
+	return nil, fmt.Errorf("unknown driver %q in LOOPSANDBOX_DRIVER (want %s)", name, valid)
 }
+
+// taggedDrivers holds drivers compiled in only by a build tag. A production build
+// leaves it empty.
+var taggedDrivers = map[string]func() (runtime.Driver, error){}
 
 func envOr(k, def string) string {
 	if v := os.Getenv(k); v != "" {

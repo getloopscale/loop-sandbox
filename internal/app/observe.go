@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/getloopscale/loop-sandbox/internal/domain"
@@ -36,7 +37,7 @@ func (s *Service) SandboxLogs(ctx context.Context, actor Actor, sandboxID string
 	}
 	logs, err := ld.SandboxLogs(ctx, runtime.SandboxID(sandboxID), after, wait)
 	if err != nil {
-		return nil, s.mapRuntimeErr(err)
+		return nil, s.runtimeErrUnlessGone(ctx, actor, sandboxID, err)
 	}
 	return logs, nil
 }
@@ -52,7 +53,25 @@ func (s *Service) SandboxMetrics(ctx context.Context, actor Actor, sandboxID str
 	}
 	m, err := md.SandboxMetrics(ctx, runtime.SandboxID(sandboxID))
 	if err != nil {
-		return nil, s.mapRuntimeErr(err)
+		return nil, s.runtimeErrUnlessGone(ctx, actor, sandboxID, err)
 	}
 	return m, nil
+}
+
+// runtimeErrUnlessGone maps a driver error for a read of a sandbox's output. When
+// the driver failed because the sandbox was destroyed during the call, the agent's
+// error is a side effect of the teardown, so the answer is the one for any sandbox
+// that is gone. The destroy stores the destroyed state before the teardown starts,
+// on whichever API replica runs it, so a read that failed because of the teardown
+// finds the record either marked destroyed or deleted (#52, #57).
+func (s *Service) runtimeErrUnlessGone(ctx context.Context, actor Actor, sandboxID string, err error) error {
+	mapped := s.mapRuntimeErr(err)
+	if ctx.Err() != nil {
+		return mapped // the caller left; a re-check on a dead context proves nothing
+	}
+	sb, getErr := s.ownedSandbox(ctx, actor, sandboxID)
+	if errors.Is(getErr, domain.ErrNotFound) || (getErr == nil && sb.State == domain.StateDestroyed) {
+		return fmt.Errorf("sandbox %s is gone: %w", sandboxID, domain.ErrNotFound)
+	}
+	return mapped
 }

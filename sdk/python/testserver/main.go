@@ -1,3 +1,5 @@
+//go:build fakedriver
+
 // Command testserver runs the real LoopSandbox API router (fake driver with sessions +
 // fork enabled, in-memory store) on a port, with a fixed API key. It exists ONLY to give
 // the Python SDK a real, hermetic API to run its contract tests against — proving

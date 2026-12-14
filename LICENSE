@@ -15,6 +15,10 @@ The Software is provided as a managed offering. Access is governed by a
 separate commercial agreement between getloopscale.com and the customer.
 Use of the Software outside the scope of that agreement is prohibited.
 
+EXCEPTION: the client SDKs in sdk/javascript and sdk/python are licensed
+under the MIT License. The LICENSE file in each of those directories governs
+its contents.
+
 For commercial licensing and self-hosted deployment inquiries, contact:
 getloopscale@gmail.com
 

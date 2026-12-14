@@ -29,7 +29,7 @@ def live_api():
     port = _free_port()
     env = {**os.environ, "ADDR": f"127.0.0.1:{port}"}
     proc = subprocess.Popen(
-        ["go", "run", "./sdk/python/testserver"],
+        ["go", "run", "-tags", "fakedriver", "./sdk/python/testserver"],
         cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     base = f"http://127.0.0.1:{port}"

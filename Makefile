@@ -4,23 +4,25 @@ IMAGE   := loopsandbox:dev
 
 .PHONY: test load-test conformance test-integration lint vet helm-lint build ci dev dev-down sdk sdk-test sdk-e2e sbom fc-assets fc-rootfs fc-test fc-bench
 
-test: ## unit + E2E (no docker)
+test: ## unit + E2E (no docker); the fakedriver tag builds the in-memory test driver
 	go test ./...
+	go test -tags=fakedriver ./...
 
 load-test: ## latency SLOs under concurrency (wall-clock; run on a quiet machine)
-	go test -tags=load -count=1 -run TestLoad_ -v ./internal/app/
+	go test -tags=load,fakedriver -count=1 -run TestLoad_ -v ./internal/app/
 
 conformance: ## black-box conformance suite against a real driver (DRIVER=container|firecracker; needs docker)
 	./scripts/conformance.sh $(or $(DRIVER),container)
 
 test-integration: ## integration (real PostgreSQL via testcontainers — needs docker)
-	go test -tags=integration -count=1 -timeout=180s ./...
+	go test -tags=integration,fakedriver -count=1 -timeout=180s ./...
 
 vet:
 	go vet ./...
+	go vet -tags=fakedriver ./...
 
 lint:
-	golangci-lint run ./...
+	golangci-lint run --build-tags=fakedriver ./...
 
 helm-lint:
 	helm lint $(CHART)

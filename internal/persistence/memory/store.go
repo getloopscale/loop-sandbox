@@ -119,13 +119,14 @@ func (s *Store) Delete(_ context.Context, tenantID, id string) error {
 	return nil
 }
 
-// ListExpired returns non-destroyed sandboxes past their TTL (reconciler work list).
+// ListExpired returns the sandboxes past their TTL, destroyed ones included (reconciler
+// work list). A destroyed row is one whose destroy stopped before the teardown (#65).
 func (s *Store) ListExpired(_ context.Context, now time.Time, limit int) ([]*domain.Sandbox, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []*domain.Sandbox
 	for _, sb := range s.data {
-		if sb.State != domain.StateDestroyed && !sb.ExpiresAt.IsZero() && now.After(sb.ExpiresAt) {
+		if !sb.ExpiresAt.IsZero() && now.After(sb.ExpiresAt) {
 			cp := sb
 			out = append(out, &cp)
 			if limit > 0 && len(out) >= limit {

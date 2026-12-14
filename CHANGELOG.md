@@ -6,6 +6,23 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+### Changed
+
+- **BREAKING:** `LOOPSANDBOX_DRIVER` has no default. The API and the worker stop at startup when it is empty or unknown, and the error lists the valid drivers. An install that left it unset ran the fake driver: set it to `container` or `firecracker`. The Helm chart now runs the API and the worker with `driver: container` and mounts the node's Docker socket. (#62)
+- The TypeScript and Python SDKs are licensed under the MIT License, starting with `loopsandbox` 0.1.2 on npm and PyPI. They declared no license that let anyone use them since 0.2.0, and the published 0.1.1 still says Apache-2.0. The rest of the repository stays proprietary. (#67)
+
+### Security
+
+- The `api` and `worker` binaries no longer contain the fake driver, and it is no longer the default. That driver isolates nothing, reported every sandbox as running, and with `LOOPSANDBOX_ALLOW_UNSAFE_FAKE_SESSIONS=1` ran sessions, PTYs and streaming exec as processes on the host. It now builds only with `-tags fakedriver`, for tests. (#62)
+
+### Fixed
+
+- `GET /v1/sandboxes/{id}/logs` and `GET /v1/sandboxes/{id}/metrics` answered 500 `internal_error` when the sandbox was destroyed while the read was in flight, because the agent failed as its container was torn down. They now answer 404 when the sandbox is gone. A failure on a sandbox that still exists is still returned as an error. (#52)
+- With more than one API replica, a logs or metrics read that raced a destroy handled by another replica still answered 500. The destroy now stores the sandbox as `destroyed` before the teardown starts, so a read that fails on any replica answers 404. If the teardown fails, the sandbox keeps the state it had. (#57)
+- A logs or metrics read that raced the reconciler's teardown of an expired sandbox, or of one whose container exited, answered 500. The reconciler now stores the sandbox as `destroyed` before the teardown, as the API's destroy does, so the read answers 404. If the teardown fails, the sandbox keeps the state it had and the job is retried. When the API or the worker stops after storing `destroyed` and before the teardown, the reconciler finishes the teardown once the sandbox's TTL passes. (#60, #65)
+
 ## [0.3.0] - 2026-12-09
 
 ### Removed

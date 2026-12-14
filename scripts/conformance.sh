@@ -57,7 +57,10 @@ done
 echo "==> [2/5] build binaries"
 cd "$ROOT"
 BIN="$(mktemp -d)"
-go build -o "$BIN/api" ./cmd/api
+# The fake driver exists only in a build with the fakedriver tag.
+API_TAGS=""
+if [ "$DRIVER" = "fake" ]; then API_TAGS="fakedriver"; fi
+go build -tags "$API_TAGS" -o "$BIN/api" ./cmd/api
 go build -o "$BIN/sandboxctl" ./cmd/sandboxctl
 if [ "$DRIVER" = "container" ]; then
   # Sandboxes run the agent, which is what code sessions need.

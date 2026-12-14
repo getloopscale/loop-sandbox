@@ -1,4 +1,4 @@
-//go:build integration
+//go:build integration && fakedriver
 
 package postgres_test
 
@@ -73,6 +73,33 @@ func TestReconciler_is_restart_resistant(t *testing.T) {
 	}
 	if aud.n != 1 {
 		t.Errorf("audit events = %d, want 1 (sandbox.expired)", aud.n)
+	}
+}
+
+// A destroy that died between saving the destroyed state and the teardown leaves a
+// destroyed row whose container may still run. ListExpired must return it once its TTL
+// passed, so the reconciler finishes the teardown (#65).
+func TestListExpired_returns_a_destroyed_row_past_its_ttl(t *testing.T) {
+	pool := setupPostgres(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	store := postgres.New(pool)
+	if err := store.SaveTenant(ctx, mustTenant(now)); err != nil {
+		t.Fatalf("SaveTenant: %v", err)
+	}
+	sb, _ := domain.NewSandbox("sbx_stranded", "tenant-a", "busybox", time.Minute, now.Add(-2*time.Minute))
+	_ = sb.TransitionTo(domain.StateRunning, now.Add(-2*time.Minute))
+	_ = sb.TransitionTo(domain.StateDestroyed, now.Add(-2*time.Minute))
+	if err := store.Save(ctx, sb); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	got, err := store.ListExpired(ctx, now, 10)
+	if err != nil {
+		t.Fatalf("ListExpired: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "sbx_stranded" {
+		t.Fatalf("ListExpired = %v, want the destroyed row sbx_stranded", got)
 	}
 }
 

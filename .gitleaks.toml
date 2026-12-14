@@ -1,0 +1,17 @@
+# Secret scan of the working tree, run by the pull request tier (ci.yml). It scans files, not
+# history, because history is never rewritten and a finding there could not be silenced.
+title = "loop-sandbox secret scan"
+
+[extend]
+useDefault = true
+
+# Known false positives, matched on the whole line so the same token anywhere else still fails.
+[allowlist]
+description = "Action pins by commit SHA and the test sentinel that stands for a secret"
+regexTarget = "line"
+regexes = [
+  # A 40-character commit SHA after `uses: owner/repo@` is a pin, not a token.
+  '''uses:\s+[\w./-]+@[0-9a-f]{40}''',
+  # internal/api/secrets_e2e_test.go: a fixed value the test looks for to prove a secret leaked.
+  '''const secretValue = "s3cr3t-sentinel-7f3a9c"''',
+]

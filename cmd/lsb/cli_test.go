@@ -1,3 +1,5 @@
+//go:build fakedriver
+
 package main
 
 import (
