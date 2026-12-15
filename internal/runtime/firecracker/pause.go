@@ -58,7 +58,7 @@ func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
 		return fmt.Errorf("pause: snapshot: %w", snapErr)
 	}
 
-	// Compute is now captured on disk, sealed — kill the VM process to release CPU/RAM.
+	// The memory is now sealed on disk, so the VM process can go and release its CPU and RAM.
 	d.mu.Lock()
 	delete(d.vms, id)
 	d.paused[id] = pausedDir
