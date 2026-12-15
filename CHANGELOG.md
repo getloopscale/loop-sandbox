@@ -9,6 +9,7 @@ All notable changes to this project are recorded in this file. The format follow
 ### Added
 
 - The `firecracker` driver can run every microVM under the Firecracker jailer. Set `LOOPSANDBOX_FC_JAILER` to the `jailer` binary and run the API as root: each VM then runs chrooted to a directory of its own, as a uid and gid of its own taken from `LOOPSANDBOX_FC_JAILER_UID_BASE` (default 900000) and `LOOPSANDBOX_FC_JAILER_UID_COUNT` (default 10000), and never as the API's user. (#79)
+- The `firecracker` driver can give each sandbox a network. With `LOOPSANDBOX_FC_NETWORK` and the jailer set, every microVM gets a network interface in a network namespace of its own, and its outbound traffic goes through a proxy that applies the sandbox's `allow_out` and `deny_out` rules. A sandbox never reaches the metadata service, the API, the node's network or another sandbox. (#80)
 
 ### Changed
 

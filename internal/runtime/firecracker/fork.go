@@ -46,6 +46,10 @@ func (d *Driver) Fork(ctx context.Context, parentID, forkID runtime.SandboxID) (
 	if err != nil {
 		return nil, fmt.Errorf("fork: restore into new VM: %w", err)
 	}
+	if forkVM.net != nil && parent.net != nil {
+		// The fork starts with its parent's rules, as it starts with its memory.
+		_ = forkVM.net.setPolicy(parent.net.currentPolicy())
+	}
 	return d.adopt(forkID, forkVM), nil
 }
 

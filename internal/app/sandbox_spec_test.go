@@ -190,3 +190,23 @@ func TestCreateWithAnImageTheRuntimeRefusesNamesTheImageAndTheWayOut(t *testing.
 		}
 	}
 }
+
+// The runtime gives a fork its parent's outbound rules, so the fork's record
+// carries them too: the rules a sandbox reports are the ones in force.
+func TestAForkReportsTheNetworkRulesOfItsParent(t *testing.T) {
+	svc := newNetworkService()
+	policy := runtime.NetworkPolicy{AllowOut: []string{"example.com"}, DenyOut: []string{"0.0.0.0/0"}}
+	parent, err := svc.CreateSandboxFromSpec(context.Background(), actorA, app.SandboxSpec{Network: &policy})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	forks, err := svc.ForkSandboxes(context.Background(), actorA, parent.ID, 1)
+
+	if err != nil || len(forks) != 1 {
+		t.Fatalf("ForkSandboxes = %v, %v", forks, err)
+	}
+	if got := forks[0]; len(got.NetworkAllowOut) != 1 || got.NetworkAllowOut[0] != "example.com" || len(got.NetworkDenyOut) != 1 {
+		t.Errorf("fork rules = allow %v deny %v, want the parent's", got.NetworkAllowOut, got.NetworkDenyOut)
+	}
+}

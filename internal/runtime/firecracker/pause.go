@@ -59,6 +59,9 @@ func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
 	d.mu.Lock()
 	delete(d.vms, id)
 	d.paused[id] = pausedDir
+	if v.net != nil {
+		d.pausedPolicy[id] = v.net.currentPolicy()
+	}
 	if v.vol != nil {
 		// The guest keeps the volume mounted inside the snapshot; Resume points the
 		// slot back at the image. Nothing else writes the image meanwhile: the
@@ -96,9 +99,15 @@ func (d *Driver) Resume(ctx context.Context, id runtime.SandboxID) error {
 	_ = os.RemoveAll(pausedDir)
 
 	d.mu.Lock()
+	policy, hadPolicy := d.pausedPolicy[id]
 	delete(d.paused, id)
 	delete(d.pausedVol, id)
+	delete(d.pausedPolicy, id)
 	d.mu.Unlock()
+	if v.net != nil && hadPolicy {
+		// Rules were valid when set, so they parse again.
+		_ = v.net.setPolicy(policy)
+	}
 	d.adopt(id, v)
 	return nil
 }

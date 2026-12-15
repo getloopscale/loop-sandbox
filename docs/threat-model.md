@@ -42,8 +42,14 @@ default seccomp profile of the runtime, a read-only root filesystem, no network 
 than loopback, a private IPC namespace, and limits on memory, CPU and number of processes. The
 driver refuses to start when the daemon would run containers without seccomp.
 
-A `firecracker` sandbox has no network device. The host reaches the agent inside it over a
-vsock-backed Unix socket. With `LOOPSANDBOX_FC_JAILER` set, the Firecracker process of each
+A `firecracker` sandbox has no network device unless `LOOPSANDBOX_FC_NETWORK` is set. The host
+reaches the agent inside it over a vsock-backed Unix socket. With the network on, each VM gets a
+tap device in a network namespace of its own. A firewall in that namespace sends every TCP
+connection of the guest to a proxy the API listens with inside the namespace, answers DNS through
+a relay, drops IPv6 and forwards nothing. The proxy applies the sandbox's `allow_out` and
+`deny_out` rules, and dials out through the same egress policy as the webhooks, which refuses the
+metadata service and every private, loopback, link-local and shared address. A sandbox therefore
+reaches neither the API, nor the node's network, nor another sandbox. With `LOOPSANDBOX_FC_JAILER` set, the Firecracker process of each
 sandbox runs under the jailer: chrooted to a directory that holds only that VM's files, as a uid
 and gid of its own, and with Firecracker's seccomp filter. An escape from one VMM then lands in a
 process that can reach neither the API's credentials nor another VM's files. Without the jailer
@@ -67,7 +73,8 @@ path, one operation and an expiry of at most one hour. Each API key has a reques
 | Attack | What stops it | Checked by |
 | --- | --- | --- |
 | Reach the container runtime socket from a sandbox | The socket is never mounted in a sandbox | Conformance, `escape` |
-| Read cloud credentials from the metadata service | A sandbox has no route to any address | Conformance, `escape` and `network_default_deny` |
+| Read cloud credentials from the metadata service | A sandbox has no route to any address; with its network on, every connection goes through the egress policy, which refuses it | Conformance, `escape`, `network_default_deny` and `network` |
+| Reach the API, the node or another tenant's sandbox over the network | The same egress policy refuses private, loopback and link-local addresses, and a `firecracker` sandbox forwards no packet | Conformance, `network` |
 | See or signal host processes | PID namespace, or a separate kernel | Conformance, `escape` |
 | Read the files of another sandbox | Mount namespace per sandbox, or a separate disk image | Conformance, `escape` |
 | Read `/etc/passwd` of the sandbox image, or any path outside `/workspace`, through the file API | Paths are validated in the API and resolved again inside the sandbox, where a symlink that leaves `/workspace` is refused | Conformance, `escape`, `files` and `file_ops` |
@@ -91,8 +98,8 @@ keys, so it also runs against a deployment that is already up.
   Today that process is the API itself, so a remote code execution bug in the API is a host
   compromise. Moving the driver out of the process that serves HTTP is planned and not done.
 - gVisor is accepted as a runtime name and has not been run under the conformance suite.
-- A sandbox has no network at all. There is no allow list of domains yet, so a workload that needs
-  the network cannot be given a narrow slice of it.
+- A sandbox with its network on reaches any public address its `allow_out` and `deny_out` rules
+  allow, so the code in it can send out whatever it can read.
 - A secret is encrypted at rest and no API response, log line or span carries its value, and that
   is where the protection ends. Inside a sandbox that names it the value is an environment
   variable, so the code that runs there can read it and send it wherever that sandbox can reach.

@@ -52,7 +52,7 @@ deployment supports, and a route outside that list answers 501. The table is the
 | `metrics` (CPU and memory per sandbox) | yes | yes |
 | `sessions` (code interpreter) | yes, with `LOOPSANDBOX_AGENT_BIN` | yes |
 | `pty` (terminal) | yes, with `LOOPSANDBOX_AGENT_BIN` | yes |
-| `network` (outbound internet with `allow_out` and `deny_out` rules) | yes, with `LOOPSANDBOX_CONTAINER_NETWORK` | no |
+| `network` (outbound internet with `allow_out` and `deny_out` rules) | yes, with `LOOPSANDBOX_CONTAINER_NETWORK` | yes, with `LOOPSANDBOX_FC_JAILER` and `LOOPSANDBOX_FC_NETWORK` |
 | `fork`, `pause` (also automatic, with `auto_pause_seconds`) | no | yes |
 | `snapshots` (named, memory and disk) | no | yes |
 | `volumes` | no | yes, one per sandbox, mounted at `/workspace/<name>` |
@@ -304,6 +304,7 @@ The API and the worker read their configuration from environment variables.
 | `LOOPSANDBOX_FC_SNAPSHOT_KEY` | a random key per process | 64 hexadecimal characters (`openssl rand -hex 32`). Seals the guest memory of paused sandboxes and named snapshots on disk. With the random key, a named snapshot cannot be restored after the API restarts. |
 | `LOOPSANDBOX_FC_JAILER` | unset | Path of the Firecracker `jailer` binary. Set, every microVM runs chrooted to its own directory as a uid of its own, never the API's; the API must run as root. Unset, the VMs run as the API's user, and the driver refuses to start as root. |
 | `LOOPSANDBOX_FC_JAILER_UID_BASE`, `LOOPSANDBOX_FC_JAILER_UID_COUNT` | `900000`, `10000` | The range of uids the jailer gives the VMs, one per VM alive. The count is the most VMs at once. |
+| `LOOPSANDBOX_FC_NETWORK` | unset | `on`, or a comma-separated list of IPv4 DNS resolvers (the default is `8.8.8.8`). Needs `LOOPSANDBOX_FC_JAILER`. With it, every microVM gets a network interface in a network namespace of its own, and its outbound traffic goes through a proxy in the API that applies the sandbox's `allow_out` and `deny_out` rules and never reaches the metadata service, private, loopback or link-local addresses. Unset, a sandbox has no network at all. |
 | `LOOPSANDBOX_FC_WARMPOOL` | `0` | Number of pre-booted microVMs kept ready for snapshot restore. |
 | `LOOPSANDBOX_ARTIFACT_BUCKET` | none | S3 bucket for artifact URLs. Related: `LOOPSANDBOX_ARTIFACT_REGION`, `_ENDPOINT`, `_ACCESS_KEY`, `_SECRET_KEY`. |
 | `LOOPSANDBOX_WEBHOOK_URL` | none | When set, sandbox created, exec and destroyed events are POSTed to this URL. |

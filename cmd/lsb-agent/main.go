@@ -58,6 +58,7 @@ func main() {
 			// The microVM guest: nothing is mounted yet.
 			remountRootIfRequested()
 			mountPseudoFS()
+			configureGuestNet()
 		}
 		setBaseEnv()
 		runInit() // never returns
