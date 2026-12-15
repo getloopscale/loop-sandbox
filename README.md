@@ -338,8 +338,14 @@ Dependencies are vendored in `vendor/`. The build also works without that direct
   `scripts/validate-cp-ha.sh` and `scripts/validate-pg-ha.sh` to test API and PostgreSQL failover.
   They are not production deployments.
 - `deployments/kubernetes/loopsandbox` is a Helm chart for the API, the worker, PostgreSQL and NATS.
-  It runs the `container` driver only and refuses `driver: firecracker`, which needs `/dev/kvm`
-  and the Firecracker assets on the node. It ships no database password: set `postgres.password`
+  It runs the `container` driver, or with `driver: firecracker` a single API replica that runs
+  the worker loops itself, pinned by `firecracker.nodeSelector` to a dedicated node group with
+  KVM and tolerating its taint. That mode needs the Firecracker assets on the node
+  (`firecracker.assetsHostPath`) and a Secret with the snapshot key
+  (`firecracker.snapshotKey.existingSecret`); the render fails while either, or the node
+  selector, is missing. Its pod is privileged for the jailer, takes `/dev/kvm` from the node or
+  from a device plugin (`firecracker.kvmResource`), keeps its state on a PersistentVolumeClaim
+  and does not use Docker. It ships no database password: set `postgres.password`
   or `postgres.existingSecret`, or turn the bundled PostgreSQL off and name the Secret that holds
   your own connection string in `externalDatabase.existingSecret`. The bundled PostgreSQL accepts
   network connections over TLS only.

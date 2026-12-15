@@ -1,0 +1,16 @@
+{{- if and (eq .Values.driver "firecracker") (not .Values.firecracker.state.existingClaim) }}
+# The firecracker state directory: VM homes, paused sandboxes, snapshots and volumes.
+# One node mounts it at a time, as one API replica runs.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "loopsandbox.firecrackerStateClaim" . }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.firecracker.state.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.firecracker.state.size }}
+{{- end }}

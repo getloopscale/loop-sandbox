@@ -12,6 +12,7 @@ All notable changes to this project are recorded in this file. The format follow
 
 ### Changed
 
+- The Helm chart runs the `firecracker` driver. With `driver: firecracker` it renders one API replica that runs the worker loops itself, pinned to the nodes in `firecracker.nodeSelector` and tolerating the taint of a dedicated node group, with `/dev/kvm` from the node or from a device plugin, the Firecracker assets from `firecracker.assetsHostPath`, the snapshot key from a Secret and its state on a PersistentVolumeClaim. Every microVM runs under the jailer, and the pod uses no Docker socket. The render now fails with a message that names the missing value instead of refusing the driver. (#83)
 - **BREAKING:** the `firecracker` driver no longer starts as root without `LOOPSANDBOX_FC_JAILER`, because its VMs would run as root and an escape from one VMM would be root on the node. Set the jailer, or run the API as a user that can open `/dev/kvm`. (#79)
 
 ### Security

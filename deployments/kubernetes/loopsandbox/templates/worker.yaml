@@ -1,3 +1,5 @@
+{{- /* The firecracker driver runs the worker loops in the API process. */}}
+{{- if ne (include "loopsandbox.driver" .) "firecracker" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -42,3 +44,4 @@ spec:
             path: {{ .Values.dockerSocket }}
             type: Socket
       {{- end }}
+{{- end }}

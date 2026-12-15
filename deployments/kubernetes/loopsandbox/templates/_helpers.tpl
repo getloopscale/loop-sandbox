@@ -1,18 +1,37 @@
 {{/*
-The runtime driver of the API and the worker. The chart runs only the container
-driver: the firecracker driver needs /dev/kvm and the Firecracker binary, kernel and
-root filesystem on the node, and keeps its microVMs in the API process, so its worker
-loops cannot run in a separate pod. Any other value fails the render instead of
-starting pods that exit at startup.
+The runtime driver of the API and the worker: container or firecracker. The firecracker
+driver keeps its microVMs in the API process, which also runs the worker loops, and
+needs KVM nodes, the Firecracker assets on them and a volume for its state: the render
+fails while a value it needs is missing, instead of starting pods that exit at startup.
+Any other driver fails the render.
 */}}
 {{- define "loopsandbox.driver" -}}
-{{- $driver := required "driver is required: this chart runs the container driver" .Values.driver -}}
+{{- $driver := required "driver is required: set driver to container or firecracker" .Values.driver -}}
 {{- if eq $driver "firecracker" -}}
-{{- fail "driver firecracker is not supported by this chart: it needs /dev/kvm and the Firecracker assets on the node, which the chart does not mount. Set driver: container, or run the API with LOOPSANDBOX_DRIVER=firecracker on a KVM host as the README describes" -}}
+{{- $fc := .Values.firecracker -}}
+{{- if not $fc.assetsHostPath -}}
+{{- fail "firecracker.assetsHostPath is required with driver firecracker: the directory on the node that holds firecracker, jailer, vmlinux.bin and rootfs-lsb.ext4" -}}
+{{- end -}}
+{{- if not $fc.snapshotKey.existingSecret -}}
+{{- fail "firecracker.snapshotKey.existingSecret is required with driver firecracker: a Secret whose `key` entry is 64 hexadecimal characters (openssl rand -hex 32), which seals paused sandboxes and snapshots at rest" -}}
+{{- end -}}
+{{- if not $fc.nodeSelector -}}
+{{- fail "firecracker.nodeSelector is required with driver firecracker: the labels of the nodes with KVM, where the API and its microVMs run" -}}
+{{- end -}}
+{{- if ne (int .Values.api.replicas) 1 -}}
+{{- fail "driver firecracker runs one API replica: the microVMs live in that process and its state on one volume. Set api.replicas to 1" -}}
+{{- end -}}
 {{- else if ne $driver "container" -}}
-{{- fail (printf "driver %q is not supported by this chart: set driver: container" $driver) -}}
+{{- fail (printf "driver %q is not supported by this chart: set driver to container or firecracker" $driver) -}}
 {{- end -}}
 {{- $driver -}}
+{{- end -}}
+
+{{/*
+The name of the claim that holds the firecracker state directory.
+*/}}
+{{- define "loopsandbox.firecrackerStateClaim" -}}
+{{- default (printf "%s-firecracker-state" .Release.Name) .Values.firecracker.state.existingClaim -}}
 {{- end -}}
 
 {{/*
