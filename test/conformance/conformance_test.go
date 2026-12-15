@@ -52,6 +52,37 @@ func TestLifecycle(t *testing.T) {
 				time.Sleep(500 * time.Millisecond)
 			}
 		},
+		"sandbox_gets_the_cpu_and_memory_it_asks_for": func(t *testing.T) {
+			sb := newSandboxWith(t, map[string]any{"cpu_count": 2, "memory_mb": 1024})
+
+			// A microVM shows its size as processors and MemTotal; a container shows
+			// it as the limits of its cgroup.
+			res := sh(t, sb.ID, `c=$(grep -c ^processor /proc/cpuinfo)
+m=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
+if [ -r /sys/fs/cgroup/cpu.max ]; then set -- $(cat /sys/fs/cgroup/cpu.max); [ "$1" != max ] && c=$(($1/$2)); fi
+if [ -r /sys/fs/cgroup/memory.max ]; then x=$(cat /sys/fs/cgroup/memory.max); [ "$x" != max ] && m=$((x/1048576)); fi
+echo "$c $m"`)
+			var cpus, memMiB int
+			if _, err := fmt.Sscan(res.Stdout, &cpus, &memMiB); err != nil || res.ExitCode != 0 {
+				t.Fatalf("read the size inside the sandbox: exit %d, stdout %q, stderr %q", res.ExitCode, res.Stdout, res.Stderr)
+			}
+			// The guest kernel keeps part of the memory for itself.
+			if cpus != 2 || memMiB > 1024 || memMiB < 870 {
+				t.Errorf("the sandbox sees %d vCPUs and %d MiB, want 2 and about 1024", cpus, memMiB)
+			}
+			var got struct {
+				CPUCount int `json:"cpu_count"`
+				MemoryMB int `json:"memory_mb"`
+			}
+			call(t, apiKey, http.MethodGet, "/v1/sandboxes/"+sb.ID, nil).want(t, http.StatusOK, "get sandbox").json(t, &got)
+			if got.CPUCount != 2 || got.MemoryMB != 1024 {
+				t.Errorf("GET reports cpu_count %d and memory_mb %d, want 2 and 1024", got.CPUCount, got.MemoryMB)
+			}
+		},
+		"a_size_beyond_the_limits_is_refused": func(t *testing.T) {
+			call(t, apiKey, http.MethodPost, "/v1/sandboxes", map[string]any{"image": shellImage, "cpu_count": 100000}).
+				want(t, http.StatusBadRequest, "create a sandbox with 100000 vCPUs")
+		},
 		"create_returns_a_running_sandbox_with_an_expiry": func(t *testing.T) {
 			sb := newSandbox(t, shellImage)
 

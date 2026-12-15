@@ -59,6 +59,9 @@ type createRequest struct {
 	Env      map[string]string `json:"env,omitempty"`
 	// Network is the outbound rules. Absent means the default policy.
 	Network *networkBody `json:"network,omitempty"`
+	// CPUCount and MemoryMB size the sandbox. Absent means the runtime's default.
+	CPUCount int `json:"cpu_count,omitempty"`
+	MemoryMB int `json:"memory_mb,omitempty"`
 }
 
 type sandboxResponse struct {
@@ -77,6 +80,10 @@ type sandboxResponse struct {
 	Env     map[string]string `json:"env,omitempty"`
 	// Network is the outbound rules, present when the sandbox has any.
 	Network *networkBody `json:"network,omitempty"`
+	// CPUCount and MemoryMB are the size the sandbox asked for, absent when it
+	// took the runtime's default.
+	CPUCount int `json:"cpu_count,omitempty"`
+	MemoryMB int `json:"memory_mb,omitempty"`
 }
 
 type errorBody struct {
@@ -102,6 +109,8 @@ func toResponse(s *domain.Sandbox) sandboxResponse {
 		Secrets:          s.Secrets,
 		Env:              s.Env,
 		Network:          networkOf(s),
+		CPUCount:         s.CPUCount,
+		MemoryMB:         s.MemoryMB,
 	}
 }
 
@@ -200,6 +209,8 @@ func (h *Handler) CreateSandbox(w http.ResponseWriter, r *http.Request) {
 		Metadata:  req.Metadata,
 		Env:       req.Env,
 		Network:   req.Network.policy(),
+		CPUCount:  req.CPUCount,
+		MemoryMB:  req.MemoryMB,
 	})
 	if err != nil {
 		if useIdem {

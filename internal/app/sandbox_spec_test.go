@@ -210,3 +210,20 @@ func TestAForkReportsTheNetworkRulesOfItsParent(t *testing.T) {
 		t.Errorf("fork rules = allow %v deny %v, want the parent's", got.NetworkAllowOut, got.NetworkDenyOut)
 	}
 }
+
+func TestAForkReportsTheSizeOfItsParent(t *testing.T) {
+	svc := newNetworkService()
+	parent, err := svc.CreateSandboxFromSpec(context.Background(), actorA, app.SandboxSpec{CPUCount: 2, MemoryMB: 1024})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	forks, err := svc.ForkSandboxes(context.Background(), actorA, parent.ID, 1)
+
+	if err != nil || len(forks) != 1 {
+		t.Fatalf("ForkSandboxes = %v, %v", forks, err)
+	}
+	if got := forks[0]; got.CPUCount != 2 || got.MemoryMB != 1024 {
+		t.Errorf("fork size = %d vCPUs and %d MiB, want the parent's 2 and 1024", got.CPUCount, got.MemoryMB)
+	}
+}

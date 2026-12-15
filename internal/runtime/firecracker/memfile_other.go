@@ -23,4 +23,8 @@ func mountSnapTmpfs(string, int, int) error {
 	return errors.New("the snapshot tmpfs needs Linux")
 }
 
+func resizeSnapTmpfs(string, int, int) error {
+	return errors.New("the snapshot tmpfs needs Linux")
+}
+
 func unmountSnapTmpfs(string) {}

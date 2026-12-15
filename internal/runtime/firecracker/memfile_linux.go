@@ -38,4 +38,13 @@ func mountSnapTmpfs(dir string, uid, sizeMiB int) error {
 	return nil
 }
 
+// resizeSnapTmpfs changes the size of the snapshot tmpfs at dir.
+func resizeSnapTmpfs(dir string, uid, sizeMiB int) error {
+	opts := fmt.Sprintf("mode=0700,uid=%d,gid=%d,size=%dm", uid, uid, sizeMiB)
+	if err := unix.Mount("tmpfs", dir, "tmpfs", unix.MS_REMOUNT|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, opts); err != nil {
+		return fmt.Errorf("resize the snapshot tmpfs at %s: %w", dir, err)
+	}
+	return nil
+}
+
 func unmountSnapTmpfs(dir string) { _ = unix.Unmount(dir, unix.MNT_DETACH) }

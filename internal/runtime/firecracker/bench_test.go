@@ -37,7 +37,7 @@ func TestFirecracker_benchmark_provisioning(t *testing.T) {
 	cold := make([]time.Duration, 0, samples)
 	for i := 0; i < samples+1; i++ {
 		start := time.Now()
-		v, err := d.coldBoot(ctx, sandboxID(i), "")
+		v, err := d.coldBoot(ctx, sandboxID(i), "", d.defaultSize())
 		if err != nil {
 			t.Fatalf("coldBoot[%d]: %v", i, err)
 		}

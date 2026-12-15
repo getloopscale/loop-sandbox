@@ -36,6 +36,7 @@ func TestPostgresStore_save_get_delete(t *testing.T) {
 	sb := &domain.Sandbox{
 		ID: "sbx_1", TenantID: "tenant-a", Image: "python:3",
 		State: domain.StateRunning, CreatedAt: now, UpdatedAt: now,
+		CPUCount: 2, MemoryMB: 1024,
 	}
 	if err := store.Save(ctx, sb); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -45,7 +46,7 @@ func TestPostgresStore_save_get_delete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if got.State != domain.StateRunning || got.Image != "python:3" {
+	if got.State != domain.StateRunning || got.Image != "python:3" || got.CPUCount != 2 || got.MemoryMB != 1024 {
 		t.Errorf("got = %+v", got)
 	}
 

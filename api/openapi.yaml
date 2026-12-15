@@ -1646,6 +1646,22 @@ components:
             Outbound rules of the sandbox. Capability "network": on a runtime
             without it the request answers 501. Cannot be combined with
             snapshot.
+        cpu_count:
+          type: integer
+          minimum: 1
+          description: >
+            vCPUs of the sandbox, up to LOOPSANDBOX_MAX_SANDBOX_CPU_COUNT of the
+            deployment (8 by default). Absent means the runtime's default. A
+            value outside the limits answers 400. Cannot be combined with
+            snapshot.
+        memory_mb:
+          type: integer
+          minimum: 128
+          description: >
+            MiB of memory of the sandbox, up to LOOPSANDBOX_MAX_SANDBOX_MEMORY_MB
+            of the deployment (8192 by default). Absent means the runtime's
+            default. A value outside the limits answers 400. Cannot be combined
+            with snapshot.
         auto_pause_seconds:
           type: integer
           minimum: 10
@@ -1731,6 +1747,12 @@ components:
           allOf:
             - $ref: '#/components/schemas/NetworkPolicy'
           description: Present when the sandbox has outbound rules.
+        cpu_count:
+          type: integer
+          description: vCPUs the sandbox asked for. Absent when it took the runtime's default.
+        memory_mb:
+          type: integer
+          description: MiB of memory the sandbox asked for. Absent when it took the runtime's default.
         auto_pause_seconds:
           type: integer
           description: Present when the sandbox pauses itself after this many idle seconds.

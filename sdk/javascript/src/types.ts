@@ -21,6 +21,10 @@ export interface SandboxInfo {
   env?: Record<string, string>;
   /** Outbound rules, present when the sandbox has any. */
   network?: NetworkPolicy;
+  /** vCPUs the sandbox asked for, absent when it took the runtime's default. */
+  cpuCount?: number;
+  /** MiB of memory the sandbox asked for, absent when it took the runtime's default. */
+  memoryMB?: number;
 }
 
 /** The outbound rules of a sandbox. With no rules a sandbox reaches the public
@@ -63,6 +67,12 @@ export interface CreateSandboxOptions {
   /** Outbound rules. Needs the capability "network". Cannot be combined with
    *  snapshot. */
   network?: NetworkPolicy;
+  /** vCPUs of the sandbox, up to the deployment's limit. Cannot be combined with
+   *  snapshot. Absent means the runtime's default. */
+  cpuCount?: number;
+  /** MiB of memory of the sandbox, from 128 up to the deployment's limit. Cannot
+   *  be combined with snapshot. Absent means the runtime's default. */
+  memoryMB?: number;
   /** Id of a registered template to provision from. Cannot be combined with gpu. */
   template?: string;
   /** Id of a snapshot to start from. Cannot be combined with image, template or gpu. */

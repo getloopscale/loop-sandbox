@@ -164,6 +164,11 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	svc.SetLiveSandboxLimit(liveLimit)
+	maxCPU, maxMem, err := sandboxSizeLimits()
+	if err != nil {
+		return err
+	}
+	svc.SetSandboxSizeLimits(maxCPU, maxMem)
 	// Lifecycle webhooks (M20 agent-native DX): opt-in via LOOPSANDBOX_WEBHOOK_URL. When set,
 	// sandbox created/exec/destroyed events are POSTed to it (best-effort, async, egress-guarded).
 	if hook := webhook.NewHTTP(os.Getenv("LOOPSANDBOX_WEBHOOK_URL")); hook != nil {
@@ -546,6 +551,29 @@ func liveSandboxLimit() (int, error) {
 		return 0, fmt.Errorf("LOOPSANDBOX_MAX_LIVE_SANDBOXES_PER_TENANT=%q: must be an integer, 0 or more", raw)
 	}
 	return v, nil
+}
+
+// sandboxSizeLimits reads from the environment the most vCPUs and MiB of memory
+// one sandbox may ask for. Unset, each keeps the default of the service.
+func sandboxSizeLimits() (maxCPUCount, maxMemoryMB int, err error) {
+	read := func(name string, def int) (int, error) {
+		raw := os.Getenv(name)
+		if raw == "" {
+			return def, nil
+		}
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 {
+			return 0, fmt.Errorf("%s=%q: must be a positive integer", name, raw)
+		}
+		return v, nil
+	}
+	if maxCPUCount, err = read("LOOPSANDBOX_MAX_SANDBOX_CPU_COUNT", app.DefaultMaxSandboxCPUCount); err != nil {
+		return 0, 0, err
+	}
+	if maxMemoryMB, err = read("LOOPSANDBOX_MAX_SANDBOX_MEMORY_MB", app.DefaultMaxSandboxMemoryMB); err != nil {
+		return 0, 0, err
+	}
+	return maxCPUCount, maxMemoryMB, nil
 }
 
 // buildRateLimiter reads the per-key request limit from the environment. A rate
