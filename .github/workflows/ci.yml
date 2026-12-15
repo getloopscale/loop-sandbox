@@ -126,17 +126,6 @@ jobs:
           python -m pip install -e '.[test]'
           python -m pytest -q
 
-  chart:
-    name: Helm chart
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # The hosted runner image ships helm.
-      - run: make helm-lint
-
   image:
     name: container images
     runs-on: ubuntu-latest
@@ -213,8 +202,10 @@ jobs:
       - name: make conformance DRIVER=firecracker (VMs under the jailer)
         run: LOOPSANDBOX_FC_JAILER="$HOME/.cache/loopsandbox/fc/jailer" make conformance DRIVER=firecracker
 
-  gitleaks:
-    name: secret scan (gitleaks)
+  # Three checks that take seconds each. GitHub bills every job as at least one minute, so they
+  # share one job; each step runs even after another failed, so one run reports every failure.
+  quick-checks:
+    name: secret scan, workflows, Helm chart
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -227,23 +218,20 @@ jobs:
           docker run --rm -v "$PWD:/src" \
             ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             dir /src --config /src/.gitleaks.toml --no-banner --exit-code 1
-
-  actionlint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: actionlint (workflows + shellcheck of run blocks)
+        if: ${{ !cancelled() }}
         run: |
           docker run --rm -v "$PWD:/repo" --workdir /repo \
             rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
             -color
+      # The hosted runner image ships helm.
+      - name: Helm chart
+        if: ${{ !cancelled() }}
+        run: make helm-lint
 
   gate:
     name: PR gate
-    needs: [static, unit, sdk, chart, image, integration, conformance-container, conformance-firecracker, gitleaks, actionlint]
+    needs: [static, unit, sdk, image, integration, conformance-container, conformance-firecracker, quick-checks]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
