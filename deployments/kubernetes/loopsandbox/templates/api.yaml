@@ -21,8 +21,7 @@ spec:
           env:
             - name: LOOPSANDBOX_ADDR
               value: ":{{ .Values.api.port }}"
-            - name: DATABASE_URL
-              value: "postgres://{{ .Values.postgres.user }}:{{ .Values.postgres.password }}@{{ .Release.Name }}-postgres:5432/{{ .Values.postgres.database }}?sslmode=disable"
+            {{- include "loopsandbox.databaseEnv" . | nindent 12 }}
             - name: LOOPSANDBOX_DRIVER
               value: {{ include "loopsandbox.driver" . | quote }}
             {{- if eq .Values.driver "container" }}

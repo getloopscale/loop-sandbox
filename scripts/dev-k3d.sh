@@ -17,8 +17,13 @@ up() {
   fi
   docker build -t "${IMAGE}" .
   k3d image import "${IMAGE}" -c "${CLUSTER}"
+  # The chart ships no database password. Keep the one a previous run created, or make one.
+  local pgpass
+  pgpass="$(kubectl get secret "${RELEASE}-postgres" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || true)"
+  [ -n "${pgpass}" ] || pgpass="$(openssl rand -hex 16)"
   helm upgrade --install "${RELEASE}" "${CHART}" \
-    --set image.repository=loopsandbox --set image.tag=dev
+    --set image.repository=loopsandbox --set image.tag=dev \
+    --set-string postgres.password="${pgpass}"
   kubectl rollout status deploy/${RELEASE}-postgres --timeout=120s
   kubectl rollout status deploy/${RELEASE}-api --timeout=120s
   echo "up: API service ${RELEASE}-api ready. Port-forward with:"
@@ -34,7 +39,10 @@ smoke() {
   pf=$!
   trap 'kill "${pf:-0}" "${pgpf:-0}" 2>/dev/null || true' EXIT
   sleep 4
-  export DATABASE_URL="postgres://postgres:postgres@127.0.0.1:15432/loopsandbox?sslmode=disable"
+  # The bundled PostgreSQL accepts network connections only over TLS.
+  PGPASSWORD="$(kubectl get secret "${RELEASE}-postgres" -o jsonpath='{.data.password}' | base64 -d)"
+  export PGPASSWORD
+  export DATABASE_URL="postgres://postgres@127.0.0.1:15432/loopsandbox?sslmode=require"
   local tenant key base="http://127.0.0.1:18080"
   tenant=$(go run ./cmd/sandboxctl tenants create --name local | grep -o 'tnt_[a-f0-9-]*' | head -1)
   echo "tenant: ${tenant}"

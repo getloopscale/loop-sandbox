@@ -17,12 +17,25 @@ api:
   replicas: 1
   port: 8080
 
+# The bundled PostgreSQL: one replica and no volume, for a local or evaluation install. The API
+# and the worker reach it over TLS (sslmode=require) with a certificate the chart generates, and
+# the server refuses connections without TLS. The chart ships no password: set
+# postgres.password, or name an existing Secret with a `password` key in
+# postgres.existingSecret. The render fails when neither is set.
 postgres:
   enabled: true
   image: postgres:16-alpine
   database: loopsandbox
   user: postgres
-  password: postgres
+  password: ""
+  existingSecret: ""
+
+# A database you run yourself, used when postgres.enabled is false (RDS on EKS, for example).
+# The chart reads the whole connection string from this Secret and never renders it. Use
+# sslmode=verify-full, or at least sslmode=require, in that string.
+externalDatabase:
+  existingSecret: ""
+  key: DATABASE_URL
 
 # NATS JetStream — per-cell worker dispatch queue (M11). Single-node for self-host.
 nats:

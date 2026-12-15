@@ -6,6 +6,10 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+### Security
+
+- **BREAKING:** The Helm chart no longer ships the PostgreSQL password `postgres`. The render fails unless you set `postgres.password` or name a Secret in `postgres.existingSecret`, and it refuses `postgres` as the password. The API and the worker read the password from a Secret instead of a connection string in the pod spec, and reach the bundled PostgreSQL over TLS (`sslmode=require`); the server refuses network connections without TLS. With `postgres.enabled=false`, `externalDatabase.existingSecret` names the Secret that holds the connection string of your own database. (#85)
+
 ## [0.5.0] - 2026-12-14
 
 ### Fixed
