@@ -32,6 +32,9 @@ if [ "$DRIVER" = "firecracker" ]; then
   # API to run as root: the script starts it with sudo.
   if [ -n "${LOOPSANDBOX_FC_JAILER:-}" ]; then
     AS_ROOT="sudo"
+    # The jailer puts each VM in its own network namespace, so sandboxes can have a
+    # network. Set LOOPSANDBOX_FC_NETWORK=off to run the suite on a host without internet.
+    export LOOPSANDBOX_FC_NETWORK="${LOOPSANDBOX_FC_NETWORK:-on}"
   fi
 fi
 AS_ROOT="${AS_ROOT:-}"
@@ -91,7 +94,9 @@ while IFS= read -r var; do API_ENV+=("$var"); done < <(env | grep -E '^(PATH|DAT
 API_ENV+=(
   "LOOPSANDBOX_URL_SIGNING_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   "LOOPSANDBOX_SECRETS_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  "LOOPSANDBOX_ADDR=127.0.0.1:${API_PORT}" "LOOPSANDBOX_DRIVER=$DRIVER"
+  # Every address, not only loopback: the network cases check that a sandbox
+  # cannot reach the API at the host's own address.
+  "LOOPSANDBOX_ADDR=0.0.0.0:${API_PORT}" "LOOPSANDBOX_DRIVER=$DRIVER"
   LOOPSANDBOX_EMBEDDED_WORKER=true LOOPSANDBOX_RECONCILE_INTERVAL=1s
 )
 # shellcheck disable=SC2086 # AS_ROOT is empty or a command

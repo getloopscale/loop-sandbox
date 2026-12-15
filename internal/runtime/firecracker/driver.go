@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/getloopscale/loop-sandbox/internal/agentproto"
+	"github.com/getloopscale/loop-sandbox/internal/egress"
 	"github.com/getloopscale/loop-sandbox/internal/runtime"
 	"github.com/getloopscale/loop-sandbox/internal/sealedfile"
 	"github.com/getloopscale/loop-sandbox/internal/secretbox"
@@ -50,6 +51,10 @@ type Config struct {
 	JailerBin      string
 	JailerUIDBase  int // first uid of the range (default 900000)
 	JailerUIDCount int // size of the range, the most VMs at once (default 10000)
+	// NetworkDNS, when not empty, gives every VM a network whose outbound traffic
+	// obeys the sandbox's rules (see network.go), and names the resolvers the
+	// guest's DNS queries are relayed to. It needs the jailer.
+	NetworkDNS []string
 }
 
 func (c *Config) applyDefaults() {
@@ -103,6 +108,11 @@ type Driver struct {
 	// uidInUse holds the jailer uids of the VMs alive now.
 	uidMu    sync.Mutex
 	uidInUse map[int]bool
+	// platform holds the ranges no sandbox reaches, whatever its rules.
+	platform *egress.Policy
+	// pausedPolicy holds the network rules of a paused sandbox, so Resume puts
+	// them back.
+	pausedPolicy map[runtime.SandboxID]runtime.NetworkPolicy
 }
 
 // maxUnixSocketPath is the longest path a unix socket address can hold on Linux
@@ -151,7 +161,13 @@ func New(cfg Config) (*Driver, error) {
 		paused: make(map[runtime.SandboxID]string), pausedVol: make(map[runtime.SandboxID]*attachedVolume),
 		snapshotKey: snapshotKey,
 		kernelPath:  cfg.KernelPath, rootfsPath: cfg.RootfsPath, uidInUse: make(map[int]bool),
+		pausedPolicy: make(map[runtime.SandboxID]runtime.NetworkPolicy),
 	}
+	platform, err := egress.New()
+	if err != nil {
+		return nil, err
+	}
+	d.platform = platform
 	// Every VM has a vsock socket in its home, and a unix socket path is limited to
 	// 107 bytes. Past that limit no VM would ever become ready, so refuse the
 	// configuration here.
@@ -162,6 +178,11 @@ func New(cfg Config) (*Driver, error) {
 	if len(longest) > maxUnixSocketPath {
 		return nil, fmt.Errorf("firecracker: state dir %q is too long: a VM socket path would be %d bytes, over the %d byte limit of a unix socket",
 			cfg.StateDir, len(longest), maxUnixSocketPath)
+	}
+	if d.networkEnabled() {
+		if err := d.prepareNetwork(); err != nil {
+			return nil, err
+		}
 	}
 	if d.jailed() {
 		if err := d.prepareJailer(); err != nil {
@@ -191,6 +212,18 @@ func NewFromEnv() (*Driver, error) {
 		RootfsPath:     os.Getenv("LOOPSANDBOX_FC_ROOTFS"),
 		StateDir:       os.Getenv("LOOPSANDBOX_FC_STATEDIR"),
 		JailerBin:      os.Getenv("LOOPSANDBOX_FC_JAILER"),
+	}
+	// "on" gives VMs a network with the default resolver; a list names the resolvers.
+	switch n := strings.TrimSpace(os.Getenv("LOOPSANDBOX_FC_NETWORK")); n {
+	case "", "off":
+	case "on":
+		cfg.NetworkDNS = []string{defaultNetworkDNS}
+	default:
+		for _, s := range strings.Split(n, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				cfg.NetworkDNS = append(cfg.NetworkDNS, s)
+			}
+		}
 	}
 	for _, e := range []struct {
 		name string
@@ -235,6 +268,12 @@ func (d *Driver) Create(ctx context.Context, req runtime.CreateRequest) (*runtim
 	v, err := d.provision(ctx, req)
 	if err != nil {
 		return nil, err
+	}
+	if v.net != nil {
+		if err := v.net.setPolicy(runtime.NetworkPolicy{AllowOut: req.AllowOut, DenyOut: req.DenyOut}); err != nil {
+			_ = d.killVM(v)
+			return nil, err
+		}
 	}
 	sb := d.adopt(req.SandboxID, v)
 	for _, vol := range req.Volumes {
@@ -307,6 +346,7 @@ func (d *Driver) Destroy(_ context.Context, id runtime.SandboxID) error {
 	pausedDir, paused := d.paused[id]
 	delete(d.paused, id)
 	delete(d.pausedVol, id)
+	delete(d.pausedPolicy, id)
 	d.mu.Unlock()
 	if paused { // a paused sandbox has no live VM — just reap its durable snapshot (M16)
 		_ = os.RemoveAll(pausedDir)

@@ -167,6 +167,11 @@ func (d *Driver) newVM(prefix string) (*vm, error) {
 			return fail(err)
 		}
 	}
+	if d.networkEnabled() {
+		if err := d.setupNetwork(v); err != nil {
+			return fail(err)
+		}
+	}
 	return v, nil
 }
 
@@ -234,8 +239,12 @@ func (d *Driver) startFirecracker(v *vm, logName string, args ...string) (*exec.
 		uid := strconv.Itoa(v.uid)
 		jargs := []string{
 			"--id", v.jailID, "--exec-file", d.cfg.FirecrackerBin,
-			"--uid", uid, "--gid", uid, "--chroot-base-dir", d.jailBase(), "--",
+			"--uid", uid, "--gid", uid, "--chroot-base-dir", d.jailBase(),
 		}
+		if v.net != nil {
+			jargs = append(jargs, "--netns", v.net.nsPath)
+		}
+		jargs = append(jargs, "--")
 		cmd = exec.Command(d.cfg.JailerBin, append(jargs, args...)...) //nolint:gosec // configured binary, driver-built args
 	} else {
 		cmd = exec.Command(d.cfg.FirecrackerBin, args...) //nolint:gosec // configured binary, driver-built args
@@ -251,12 +260,17 @@ func (d *Driver) startFirecracker(v *vm, logName string, args ...string) (*exec.
 	return cmd, nil
 }
 
-// stopVM kills the VM's process, removes its home and gives its uid back.
+// stopVM kills the VM's process, removes its home and its network, and gives its
+// uid back.
 func (d *Driver) stopVM(v *vm) {
 	stopProc(v.cmd)
 	if v.snapMounted {
 		unmountSnapTmpfs(filepath.Join(v.dir, snapTmpDir))
 		v.snapMounted = false
+	}
+	if v.net != nil {
+		v.net.close()
+		v.net = nil
 	}
 	if v.home != "" {
 		_ = os.RemoveAll(v.home)

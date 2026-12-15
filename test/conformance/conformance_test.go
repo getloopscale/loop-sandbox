@@ -790,9 +790,11 @@ func TestNetwork(t *testing.T) {
 		call(t, key, http.MethodGet, "/v1/sandboxes/"+id+"/network/denials", nil).want(t, http.StatusOK, "list denials").json(t, &body)
 		return body.Denials
 	}
+	// fetch uses the wget or the curl of the image: busybox has only the first, and
+	// the firecracker root filesystem only the second.
 	fetch := func(t *testing.T, id, url string) bool {
 		t.Helper()
-		return sh(t, id, "wget -q -T 15 -O /dev/null "+url).ExitCode == 0
+		return sh(t, id, fetchScript(url)).ExitCode == 0
 	}
 	restricted := map[string]any{"network": map[string]any{"allow_out": []string{"example.com"}, "deny_out": []string{"0.0.0.0/0"}}}
 
@@ -895,6 +897,26 @@ func TestNetwork(t *testing.T) {
 
 			if fetch(t, sb.ID, "http://example.org/") {
 				t.Error("the rules in force were lost after a refused update")
+			}
+		},
+		"a_sandbox_does_not_reach_the_api": func(t *testing.T) {
+			urls := apiURLsSeenFromHost(t)
+			sb := newSandbox(t, shellImage)
+
+			for _, u := range urls {
+				if fetch(t, sb.ID, u) {
+					t.Errorf("the sandbox reached the API at %s", u)
+				}
+			}
+		},
+		"a_sandbox_does_not_reach_a_sandbox_of_another_tenant": func(t *testing.T) {
+			other := otherTenantServer(t)
+			sb := newSandbox(t, shellImage)
+
+			for _, ip := range other.addrs {
+				if fetch(t, sb.ID, "http://"+ip+":8080/") {
+					t.Errorf("the sandbox reached the server of another tenant's sandbox at %s:8080", ip)
+				}
 			}
 		},
 		"another_tenant_cannot_read_or_change_the_rules": func(t *testing.T) {

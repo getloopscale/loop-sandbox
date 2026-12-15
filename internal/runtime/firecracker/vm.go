@@ -52,6 +52,8 @@ type vm struct {
 	// instead of d.cfg.RootfsPath, optionally writable so a build's RUN steps persist into it.
 	rootfsOverride string
 	rootfsWritable bool
+	// net is the VM's network, nil when the driver gives VMs none.
+	net *vmNet
 }
 
 // udsName is the vsock socket filename in the VM's home. A RELATIVE uds path lets
@@ -79,12 +81,18 @@ func (d *Driver) bootConfig(v *vm) string {
 	}
 	drives := fmt.Sprintf(`{"drive_id":"rootfs","path_on_host":%q,"is_root_device":true,"is_read_only":%t}`, rootfsName, rootRO)
 	drives += fmt.Sprintf(`,{"drive_id":%q,"path_on_host":%q,"is_root_device":false,"is_read_only":false}`, slotDriveID, slotFileName)
+	nets := ""
+	if v.net != nil {
+		args += guestNetArgs
+		nets = fmt.Sprintf(`,
+"network-interfaces":[{"iface_id":%q,"host_dev_name":%q,"guest_mac":%q}]`, guestIface, tapName, guestMAC)
+	}
 	return fmt.Sprintf(`{
 "boot-source":{"kernel_image_path":%q,"boot_args":%q},
 "drives":[%s],
 "vsock":{"guest_cid":%d,"uds_path":%q},
-"machine-config":{"vcpu_count":%d,"mem_size_mib":%d}
-}`, kernelName, args, drives, guestCID, udsName, d.cfg.VCPUs, d.cfg.MemMiB)
+"machine-config":{"vcpu_count":%d,"mem_size_mib":%d}%s
+}`, kernelName, args, drives, guestCID, udsName, d.cfg.VCPUs, d.cfg.MemMiB, nets)
 }
 
 // bootArgs is the kernel command line. The lsb-agent is PID 1 (init); the console

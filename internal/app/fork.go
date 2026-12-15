@@ -91,6 +91,9 @@ func (s *Service) forkOnce(ctx context.Context, actor Actor, fd runtime.ForkDriv
 	}
 	fork.AutoPauseAfter, fork.LastActiveAt = parent.AutoPauseAfter, now
 	fork.Secrets = append([]string(nil), parent.Secrets...)
+	// A driver with a network gives the fork its parent's rules.
+	fork.NetworkAllowOut = append([]string(nil), parent.NetworkAllowOut...)
+	fork.NetworkDenyOut = append([]string(nil), parent.NetworkDenyOut...)
 	if s.router != nil {
 		fork.CellID = s.router.CellFor(actor.TenantID)
 	}

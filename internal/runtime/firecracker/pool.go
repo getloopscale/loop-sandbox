@@ -116,7 +116,14 @@ func (d *Driver) createSnapshot(ctx context.Context, dir string) (snap *snapshot
 		return nil, err
 	}
 
-	if err := api.do("PUT", "/boot-source", map[string]any{"kernel_image_path": kernelName, "boot_args": bootArgs}); err != nil {
+	args := bootArgs
+	if v.net != nil {
+		args += guestNetArgs
+		if err := api.do("PUT", "/network-interfaces/"+guestIface, map[string]any{"iface_id": guestIface, "host_dev_name": tapName, "guest_mac": guestMAC}); err != nil {
+			return nil, err
+		}
+	}
+	if err := api.do("PUT", "/boot-source", map[string]any{"kernel_image_path": kernelName, "boot_args": args}); err != nil {
 		return nil, err
 	}
 	if err := api.do("PUT", "/drives/rootfs", map[string]any{"drive_id": "rootfs", "path_on_host": rootfsName, "is_root_device": true, "is_read_only": true}); err != nil {
