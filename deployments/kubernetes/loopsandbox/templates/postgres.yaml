@@ -1,4 +1,39 @@
 {{- if .Values.postgres.enabled }}
+{{- $passwordSecret := include "loopsandbox.postgresPasswordSecret" . }}
+{{- if not .Values.postgres.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $passwordSecret }}
+type: Opaque
+data:
+  password: {{ .Values.postgres.password | b64enc | quote }}
+---
+{{- end }}
+# A self-signed certificate for the bundled server. The clients use sslmode=require, which
+# encrypts without checking the certificate, so a new one on each upgrade breaks nothing.
+{{- $host := printf "%s-postgres" .Release.Name }}
+{{- $cert := genSelfSignedCert $host nil (list $host (printf "%s.%s.svc" $host .Release.Namespace)) 3650 }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-postgres-tls
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $cert.Cert | b64enc | quote }}
+  tls.key: {{ $cert.Key | b64enc | quote }}
+---
+# Only TLS connections over the network; the local socket serves the image's init scripts
+# and the readiness probe.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-postgres-hba
+data:
+  pg_hba.conf: |
+    local all all trust
+    hostssl all all all scram-sha-256
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,16 +50,32 @@ spec:
       labels:
         app: {{ .Release.Name }}-postgres
     spec:
+      # 70 is the postgres group of the alpine image. With it the key file is root:70 0640,
+      # which PostgreSQL accepts for a key owned by root.
+      securityContext:
+        fsGroup: 70
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}
+          args:
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgres-tls/tls.crt
+            - -c
+            - ssl_key_file=/etc/postgres-tls/tls.key
+            - -c
+            - hba_file=/etc/postgres-hba/pg_hba.conf
           env:
             - name: POSTGRES_DB
               value: {{ .Values.postgres.database | quote }}
             - name: POSTGRES_USER
               value: {{ .Values.postgres.user | quote }}
             - name: POSTGRES_PASSWORD
-              value: {{ .Values.postgres.password | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $passwordSecret }}
+                  key: password
           ports:
             - containerPort: 5432
           readinessProbe:
@@ -32,6 +83,21 @@ spec:
               command: ["pg_isready", "-U", "{{ .Values.postgres.user }}"]
             initialDelaySeconds: 5
             periodSeconds: 5
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/postgres-tls
+              readOnly: true
+            - name: hba
+              mountPath: /etc/postgres-hba
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ .Release.Name }}-postgres-tls
+            defaultMode: 0640
+        - name: hba
+          configMap:
+            name: {{ .Release.Name }}-postgres-hba
 ---
 apiVersion: v1
 kind: Service
