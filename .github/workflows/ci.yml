@@ -1,14 +1,15 @@
 name: ci
 
 # Gate for every change: static checks, unit tests, integration tests against a real
-# PostgreSQL, and the conformance suite against the container driver. The Firecracker
-# conformance run needs /dev/kvm, so it runs nightly and on demand instead of per PR.
+# PostgreSQL, and the conformance suite against the container and firecracker drivers.
 #
 # Tiers (2026-12-11):
 # - Pull request into develop or workspace: vet, lint, build, unit tests, SDK tests, the Helm
 #   chart check, gitleaks and actionlint. Workspace pull requests come from Dependabot.
 # - Push to develop, pull request into main, nightly and on demand: all of the above plus the
-#   race detector on the unit tests, integration and container conformance.
+#   race detector on the unit tests, integration, and conformance against the container and
+#   firecracker drivers. The firecracker run boots real microVMs and needs /dev/kvm, which the
+#   hosted runner exposes.
 #
 # `PR gate` is the single check to require: it fails when any job failed or was cancelled, and
 # passes when every job passed or was skipped because its tier does not apply.
@@ -165,9 +166,10 @@ jobs:
 
   conformance-firecracker:
     name: conformance (firecracker driver)
-    # Runs nightly and on demand, not per PR: it downloads a kernel and a root
-    # filesystem and boots real microVMs, and it needs a runner that exposes /dev/kvm.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # develop tier, like the container conformance. It downloads a kernel and a root filesystem
+    # and boots real microVMs, so it stays off pull requests into develop. Running it on every
+    # push to develop means a regression no longer waits for the nightly schedule to show up.
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
