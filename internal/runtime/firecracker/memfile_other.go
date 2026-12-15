@@ -18,3 +18,9 @@ func newMemFile(string) (*memFile, error) {
 func (m *memFile) path() string { return "" }
 
 func (m *memFile) Close() error { return nil }
+
+func mountSnapTmpfs(string, int, int) error {
+	return errors.New("the snapshot tmpfs needs Linux")
+}
+
+func unmountSnapTmpfs(string) {}

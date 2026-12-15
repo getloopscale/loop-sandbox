@@ -43,7 +43,11 @@ than loopback, a private IPC namespace, and limits on memory, CPU and number of 
 driver refuses to start when the daemon would run containers without seccomp.
 
 A `firecracker` sandbox has no network device. The host reaches the agent inside it over a
-vsock-backed Unix socket.
+vsock-backed Unix socket. With `LOOPSANDBOX_FC_JAILER` set, the Firecracker process of each
+sandbox runs under the jailer: chrooted to a directory that holds only that VM's files, as a uid
+and gid of its own, and with Firecracker's seccomp filter. An escape from one VMM then lands in a
+process that can reach neither the API's credentials nor another VM's files. Without the jailer
+the VMs run as the API's own user, and the driver refuses to run them as root.
 
 ### Between tenants
 

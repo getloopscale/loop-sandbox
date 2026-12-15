@@ -174,12 +174,12 @@ func TestFirecracker_warm_pool_sandboxes_do_not_share_the_volume_slot(t *testing
 	if err != nil {
 		t.Fatalf("restore the first VM: %v", err)
 	}
-	t.Cleanup(func() { _ = killVM(first) })
+	t.Cleanup(func() { _ = d.killVM(first) })
 	_, second, err := d.restoreOne(ctx)
 	if err != nil {
 		t.Fatalf("restore the second VM: %v", err)
 	}
-	t.Cleanup(func() { _ = killVM(second) })
+	t.Cleanup(func() { _ = d.killVM(second) })
 	d.adopt("warm-first", first)
 	d.adopt("warm-second", second)
 

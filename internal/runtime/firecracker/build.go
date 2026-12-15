@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sync/atomic"
 
 	"github.com/getloopscale/loop-sandbox/internal/runtime"
@@ -34,20 +33,17 @@ func (d *Driver) BuildTemplate(ctx context.Context, baseRootfs, outRootfs string
 		}
 	}()
 	buildID := runtime.SandboxID(fmt.Sprintf("build-%d", buildSeq.Add(1)))
-	dir := filepath.Join(d.cfg.StateDir, sanitize(string(buildID)))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	v, err := d.newVM("build")
+	if err != nil {
 		return err
 	}
-	v := &vm{
-		id: buildID, dir: dir, udsPath: filepath.Join(dir, udsName),
-		rootfsOverride: outRootfs, rootfsWritable: true,
-	}
-	_ = os.Remove(v.udsPath)
+	v.id, v.rootfsOverride, v.rootfsWritable = buildID, outRootfs, true
 	if err := d.boot(ctx, v); err != nil {
+		_ = d.killVM(v)
 		return fmt.Errorf("boot builder: %w", err)
 	}
 	if err := d.waitReady(ctx, v); err != nil {
-		_ = killVM(v)
+		_ = d.killVM(v)
 		return fmt.Errorf("builder not ready: %w", err)
 	}
 	d.adopt(buildID, v) // register so Exec can reach it
@@ -73,6 +69,11 @@ func (d *Driver) BuildTemplate(ctx context.Context, baseRootfs, outRootfs string
 	// e2fsck -p exits 0 (clean) or 1 (fixed) — both are success; ≥2 is a real error.
 	if out, code := runE2fsck(outRootfs); code >= 2 {
 		return fmt.Errorf("fsck built template: exit %d: %s", code, out)
+	}
+	if d.jailed() {
+		// The builder VM's uid owned the image while it wrote it; from now on VMs
+		// only read it.
+		return shareReadOnly(outRootfs)
 	}
 	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/getloopscale/loop-sandbox/internal/runtime"
@@ -93,13 +94,20 @@ func requireEnvironHolds(t *testing.T, d *Driver, id runtime.SandboxID, pid, mar
 	}
 }
 
-// requireNoFileHolds fails when any regular file under dir contains marker.
+// requireNoFileHolds fails when any regular file under dir, on dir's own
+// filesystem, contains marker. Another filesystem mounted under dir is not the
+// disk: under the jailer each VM's snapshot tmpfs is RAM, and a restored VM's
+// memory is there while it runs.
 func requireNoFileHolds(t *testing.T, dir, marker, when string) {
 	t.Helper()
 	needle := []byte(marker)
+	disk := deviceOf(t, dir)
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if entry.IsDir() && deviceOf(t, path) != disk {
+			return filepath.SkipDir
 		}
 		if !entry.Type().IsRegular() {
 			return nil
@@ -116,6 +124,15 @@ func requireNoFileHolds(t *testing.T, dir, marker, when string) {
 	if err != nil {
 		t.Fatalf("%s: scan %s: %v", when, dir, err)
 	}
+}
+
+func deviceOf(t *testing.T, path string) uint64 {
+	t.Helper()
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	return uint64(st.Dev)
 }
 
 // fileContains streams path and reports whether needle occurs in it, across chunk borders too.

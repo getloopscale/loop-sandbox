@@ -26,16 +26,26 @@ const guestCID = 3
 
 // vm is a running (or restored) microVM and its host-side handles.
 type vm struct {
-	id      runtime.SandboxID
-	dir     string
-	udsPath string
-	cmd     *exec.Cmd
+	id runtime.SandboxID
+	// dir is the VM's home: every file its firecracker process opens is here, under
+	// the names in jail.go. Under the jailer it is the process's chroot.
+	dir string
+	// home is what to remove when the VM goes: dir itself, or under the jailer the
+	// jail directory that holds dir.
+	home string
+	// uid is the jailer uid the VM runs as, -1 without the jailer.
+	uid    int
+	jailID string
+	// snapMounted is set while the snapshot tmpfs of a jailed VM is mounted.
+	snapMounted bool
+	udsPath     string
+	cmd         *exec.Cmd
 	// forkMu serializes fork operations against THIS vm (a fork pauses/snapshots/resumes
 	// the live VM — concurrent forks of the same parent must not interleave). M13.
 	forkMu sync.Mutex
 	// slotPath is this VM's own empty backing file for the volume slot drive (see
-	// volume.go). vol is the volume attached to the slot, nil when it is empty.
-	// Both are guarded by forkMu.
+	// volume.go), the host path of slotFileName in dir. vol is the volume attached
+	// to the slot, nil when it is empty. vol is guarded by forkMu.
 	slotPath string
 	vol      *attachedVolume
 	// rootfsOverride/rootfsWritable (M17 template builder): boot from a specific rootfs image
@@ -44,67 +54,64 @@ type vm struct {
 	rootfsWritable bool
 }
 
-// udsName is the vsock socket filename, relative to the per-VM working dir (the
-// firecracker process runs with Dir=v.dir). A RELATIVE uds path lets every VM —
-// including warm-pool restores from one shared snapshot — own a distinct socket
-// without jailer/root, because each process resolves it against its own cwd.
+// udsName is the vsock socket filename in the VM's home. A RELATIVE uds path lets
+// every VM, including warm-pool restores from one shared snapshot, own a distinct
+// socket, because each process resolves it against its own home.
 const udsName = "vsock.sock"
+
+// rootfsHost is the host path of the rootfs the VM boots from.
+func (d *Driver) rootfsHost(v *vm) string {
+	if v.rootfsOverride != "" { // M17 template builder: boot from a specific rootfs
+		return v.rootfsOverride
+	}
+	return d.rootfsPath
+}
 
 // bootConfig renders the firecracker config file for a cold boot. Every VM gets a
 // second writable virtio-blk drive, the volume slot, backed by an empty file of its
 // own; attaching a volume swaps the backing file of that drive (see volume.go).
 func (d *Driver) bootConfig(v *vm) string {
-	rootfs := d.cfg.RootfsPath
 	rootRO := true
 	args := bootArgs
-	if v.rootfsOverride != "" { // M17 template builder: boot from a specific rootfs
-		rootfs = v.rootfsOverride
-	}
 	if v.rootfsWritable { // build steps must persist into the rootfs image
 		rootRO = false
 		args += " lsb.rw"
 	}
-	drives := fmt.Sprintf(`{"drive_id":"rootfs","path_on_host":%q,"is_root_device":true,"is_read_only":%t}`, rootfs, rootRO)
-	drives += fmt.Sprintf(`,{"drive_id":%q,"path_on_host":%q,"is_root_device":false,"is_read_only":false}`, slotDriveID, v.slotPath)
+	drives := fmt.Sprintf(`{"drive_id":"rootfs","path_on_host":%q,"is_root_device":true,"is_read_only":%t}`, rootfsName, rootRO)
+	drives += fmt.Sprintf(`,{"drive_id":%q,"path_on_host":%q,"is_root_device":false,"is_read_only":false}`, slotDriveID, slotFileName)
 	return fmt.Sprintf(`{
 "boot-source":{"kernel_image_path":%q,"boot_args":%q},
 "drives":[%s],
 "vsock":{"guest_cid":%d,"uds_path":%q},
 "machine-config":{"vcpu_count":%d,"mem_size_mib":%d}
-}`, d.cfg.KernelPath, args, drives, guestCID, udsName, d.cfg.VCPUs, d.cfg.MemMiB)
+}`, kernelName, args, drives, guestCID, udsName, d.cfg.VCPUs, d.cfg.MemMiB)
 }
 
 // bootArgs is the kernel command line. The lsb-agent is PID 1 (init); the console
 // is kept for debuggability. pci=off + i8042 quirks speed the boot.
 const bootArgs = "console=ttyS0 reboot=k panic=1 pci=off i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd init=/usr/bin/lsb-agent"
 
-// boot starts the firecracker process for a cold-boot VM.
-func (d *Driver) boot(ctx context.Context, v *vm) error {
-	v.slotPath = filepath.Join(v.dir, slotFileName)
-	if err := createSlotFile(v.slotPath); err != nil {
+// boot starts the firecracker process for a cold-boot VM in the home newVM made.
+func (d *Driver) boot(_ context.Context, v *vm) error {
+	if err := d.placeFile(v, d.kernelPath, kernelName, false); err != nil {
 		return err
 	}
-	cfgPath := filepath.Join(v.dir, "vm.json")
+	if err := d.placeFile(v, d.rootfsHost(v), rootfsName, v.rootfsWritable); err != nil {
+		return err
+	}
+	cfgPath := filepath.Join(v.dir, vmConfigName)
 	if err := os.WriteFile(cfgPath, []byte(d.bootConfig(v)), 0o600); err != nil {
 		return err
 	}
-	logf, err := os.Create(filepath.Join(v.dir, "boot.log"))
-	if err != nil {
+	if err := v.own(cfgPath); err != nil {
 		return err
 	}
-	// The firecracker process outlives this call; it is killed in Destroy. Dir is
-	// the per-VM workdir so the relative uds resolves to this VM's own socket. We keep the
-	// API socket (not --no-api) so the running VM can be snapshotted LIVE — required to
-	// FORK it (M13). Boot still comes from the config file.
-	cmd := exec.Command(d.cfg.FirecrackerBin, "--api-sock", "api.sock", "--config-file", "vm.json") //nolint:gosec // fixed bin + generated config
-	cmd.Dir = v.dir
-	cmd.Stdout, cmd.Stderr = logf, logf
-	err = cmd.Start()
-	// firecracker inherited its own dup of the fd; close the parent copy either way
-	// so we never hold a log fd for the VM's whole lifetime (or leak it on error).
-	_ = logf.Close()
+	// The firecracker process outlives this call; it is killed in Destroy. We keep
+	// the API socket (not --no-api) so the running VM can be snapshotted LIVE, which a
+	// FORK needs (M13). Boot still comes from the config file.
+	cmd, err := d.startFirecracker(v, "boot.log", "--api-sock", apiSockName, "--config-file", vmConfigName)
 	if err != nil {
-		return fmt.Errorf("start firecracker: %w", err)
+		return err
 	}
 	v.cmd = cmd
 	return nil

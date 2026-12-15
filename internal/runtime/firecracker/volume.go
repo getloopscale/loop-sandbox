@@ -47,12 +47,6 @@ type attachedVolume struct {
 	image string
 }
 
-// snapshotSlotPath is the backing file every VM points its slot at while it is
-// paused for a snapshot. No running VM ever has it as its slot.
-func (d *Driver) snapshotSlotPath() string {
-	return filepath.Join(d.cfg.StateDir, "snapshot-"+slotFileName)
-}
-
 // createSlotFile creates an empty slot backing file, or keeps an existing one.
 func createSlotFile(path string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -66,20 +60,21 @@ func createSlotFile(path string) error {
 	return nil
 }
 
-// slotBacking is the file the VM's slot must point at while the VM runs.
+// slotBacking is the name, in the VM's home, of the file the VM's slot must point
+// at while the VM runs.
 func (v *vm) slotBacking() string {
 	if v.vol != nil {
-		return v.vol.image
+		return volumeName
 	}
-	return v.slotPath
+	return slotFileName
 }
 
-// setSlotBacking points the slot drive of a VM at path.
-func setSlotBacking(api *apiClient, path string) error {
-	return api.do("PATCH", "/drives/"+slotDriveID, map[string]any{"drive_id": slotDriveID, "path_on_host": path})
+// setSlotBacking points the slot drive of a VM at name, a file in its home.
+func setSlotBacking(api *apiClient, name string) error {
+	return api.do("PATCH", "/drives/"+slotDriveID, map[string]any{"drive_id": slotDriveID, "path_on_host": name})
 }
 
-func (v *vm) api() *apiClient { return newAPIClient(filepath.Join(v.dir, "api.sock")) }
+func (v *vm) api() *apiClient { return newAPIClient(filepath.Join(v.dir, apiSockName)) }
 
 // volumeImagePath is the durable ext4 backing file for a volume.
 func (d *Driver) volumeImagePath(volID string) string {
@@ -115,15 +110,20 @@ func (d *Driver) mountExistingVolume(_ context.Context, id runtime.SandboxID, vo
 		return fmt.Errorf("%w: sandbox %s already has volume %s attached and a microVM has one volume slot",
 			runtime.ErrVolumeConflict, id, v.vol.id)
 	}
+	if err := d.placeFile(v, image, volumeName, true); err != nil {
+		return fmt.Errorf("volume %s: %w", volID, err)
+	}
 	api := v.api()
-	if err := setSlotBacking(api, image); err != nil {
+	if err := setSlotBacking(api, volumeName); err != nil {
+		_ = os.Remove(filepath.Join(v.dir, volumeName))
 		return fmt.Errorf("point the volume slot at volume %s: %w", volID, err)
 	}
 	if err := d.agentVolumeOp(v, agentproto.OpVolumeMount, name); err != nil {
 		// Leave the VM as it was: an empty slot.
-		if rerr := setSlotBacking(api, v.slotPath); rerr != nil {
+		if rerr := setSlotBacking(api, slotFileName); rerr != nil {
 			return fmt.Errorf("mount volume %s: %w (and restoring the empty slot failed: %v)", volID, err, rerr)
 		}
+		_ = os.Remove(filepath.Join(v.dir, volumeName))
 		return fmt.Errorf("mount volume %s: %w", volID, err)
 	}
 	v.vol = &attachedVolume{id: volID, name: name, image: image}
@@ -156,9 +156,10 @@ func (d *Driver) DetachVolume(_ context.Context, id runtime.SandboxID, volID str
 	if err := d.agentVolumeOp(v, agentproto.OpVolumeUnmount, v.vol.name); err != nil {
 		return fmt.Errorf("unmount volume %s: %w", volID, err)
 	}
-	if err := setSlotBacking(v.api(), v.slotPath); err != nil {
+	if err := setSlotBacking(v.api(), slotFileName); err != nil {
 		return fmt.Errorf("empty the volume slot after volume %s: %w", volID, err)
 	}
+	_ = os.Remove(filepath.Join(v.dir, volumeName))
 	v.vol = nil
 	return nil
 }

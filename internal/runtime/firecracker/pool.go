@@ -50,32 +50,24 @@ func (a *apiClient) do(method, path string, body any) error {
 	return nil
 }
 
-// startAPIProcess launches firecracker in API mode with cwd=dir and waits for the
-// API socket to appear.
-func (d *Driver) startAPIProcess(dir string) (*exec.Cmd, *apiClient, error) {
-	apiSock := filepath.Join(dir, "api.sock")
+// startAPIProcess launches the VM's firecracker in API mode and waits for the API
+// socket to appear. On return v.cmd is the process.
+func (d *Driver) startAPIProcess(v *vm) (*apiClient, error) {
+	apiSock := filepath.Join(v.dir, apiSockName)
 	_ = os.Remove(apiSock)
-	logf, err := os.Create(filepath.Join(dir, "fc.log"))
+	cmd, err := d.startFirecracker(v, "fc.log", "--api-sock", apiSockName)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	cmd := exec.Command(d.cfg.FirecrackerBin, "--api-sock", "api.sock") //nolint:gosec // fixed bin
-	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = logf, logf
-	err = cmd.Start()
-	_ = logf.Close() // firecracker holds its own dup; don't keep/leak the parent fd
-	if err != nil {
-		return nil, nil, err
-	}
+	v.cmd = cmd
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, statErr := os.Stat(apiSock); statErr == nil {
-			return cmd, newAPIClient(apiSock), nil
+			return newAPIClient(apiSock), nil
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	stopProc(cmd)
-	return nil, nil, fmt.Errorf("firecracker api socket did not appear")
+	return nil, fmt.Errorf("firecracker api socket did not appear")
 }
 
 // stopProc kills a process and reaps it (Kill without Wait leaks a zombie).
@@ -86,14 +78,17 @@ func stopProc(cmd *exec.Cmd) {
 	}
 }
 
-// snapshot holds the paths of a base snapshot (VM state + guest memory).
+// snapshot holds the host paths of a snapshot (VM state + guest memory) and of the
+// rootfs its VM booted from.
 type snapshot struct {
 	statePath string
 	memPath   string
+	rootfs    string
 }
 
 // createSnapshot boots a base microVM via the API, waits for the agent, pauses it,
-// and writes a full snapshot. The base VM is then killed; restores load the files.
+// and writes a full snapshot into dir. The base VM is then killed; restores load
+// the files.
 func (d *Driver) createSnapshot(ctx context.Context, dir string) (snap *snapshot, err error) {
 	if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
 		return nil, mkErr
@@ -104,22 +99,32 @@ func (d *Driver) createSnapshot(ctx context.Context, dir string) (snap *snapshot
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	cmd, api, err := d.startAPIProcess(dir)
+	v, err := d.newVM("base")
 	if err != nil {
 		return nil, err
 	}
 	// The base VM is only needed until the snapshot is written; reap it either way.
-	defer stopProc(cmd)
+	defer d.stopVM(v)
+	if err := d.placeFile(v, d.kernelPath, kernelName, false); err != nil {
+		return nil, err
+	}
+	if err := d.placeFile(v, d.rootfsPath, rootfsName, false); err != nil {
+		return nil, err
+	}
+	api, err := d.startAPIProcess(v)
+	if err != nil {
+		return nil, err
+	}
 
-	if err := api.do("PUT", "/boot-source", map[string]any{"kernel_image_path": d.cfg.KernelPath, "boot_args": bootArgs}); err != nil {
+	if err := api.do("PUT", "/boot-source", map[string]any{"kernel_image_path": kernelName, "boot_args": bootArgs}); err != nil {
 		return nil, err
 	}
-	if err := api.do("PUT", "/drives/rootfs", map[string]any{"drive_id": "rootfs", "path_on_host": d.cfg.RootfsPath, "is_root_device": true, "is_read_only": true}); err != nil {
+	if err := api.do("PUT", "/drives/rootfs", map[string]any{"drive_id": "rootfs", "path_on_host": rootfsName, "is_root_device": true, "is_read_only": true}); err != nil {
 		return nil, err
 	}
-	// The base VM never runs tenant code, so its volume slot is the shared snapshot
-	// slot; every VM restored from it is pointed at a slot of its own (see restore).
-	if err := api.do("PUT", "/drives/"+slotDriveID, map[string]any{"drive_id": slotDriveID, "path_on_host": d.snapshotSlotPath(), "is_root_device": false, "is_read_only": false}); err != nil {
+	// The base VM never runs tenant code, so its volume slot is the snapshot slot;
+	// every VM restored from it is pointed at a slot of its own (see restore).
+	if err := api.do("PUT", "/drives/"+slotDriveID, map[string]any{"drive_id": slotDriveID, "path_on_host": snapSlotName, "is_root_device": false, "is_read_only": false}); err != nil {
 		return nil, err
 	}
 	if err := api.do("PUT", "/vsock", map[string]any{"guest_cid": guestCID, "uds_path": udsName}); err != nil {
@@ -133,19 +138,22 @@ func (d *Driver) createSnapshot(ctx context.Context, dir string) (snap *snapshot
 	}
 	// Wait for the agent to be ready before snapshotting so the restored VM is
 	// immediately usable (the whole point of a warm snapshot).
-	baseVM := &vm{dir: dir, udsPath: filepath.Join(dir, udsName)}
-	if err := d.waitReady(ctx, baseVM); err != nil {
+	if err := d.waitReady(ctx, v); err != nil {
 		return nil, fmt.Errorf("base VM not ready: %w", err)
 	}
 	if err := api.do("PATCH", "/vm", map[string]any{"state": "Paused"}); err != nil {
 		return nil, err
 	}
 	if cErr := api.do("PUT", "/snapshot/create", map[string]any{
-		"snapshot_path": "snapshot_file", "mem_file_path": "mem_file", "snapshot_type": "Full",
+		"snapshot_path": snapOutStateName, "mem_file_path": snapOutMemName, "snapshot_type": "Full",
 	}); cErr != nil {
 		return nil, cErr
 	}
-	return &snapshot{statePath: filepath.Join(dir, "snapshot_file"), memPath: filepath.Join(dir, "mem_file")}, nil
+	snap = &snapshot{statePath: filepath.Join(dir, "snapshot_file"), memPath: filepath.Join(dir, "mem_file"), rootfs: d.rootfsPath}
+	if err := d.keepSnapshotOutput(v, snap.statePath, snap.memPath); err != nil {
+		return nil, err
+	}
+	return snap, nil
 }
 
 // restore loads a microVM from a snapshot into a fresh per-VM dir and resumes it.
@@ -156,40 +164,63 @@ func (d *Driver) createSnapshot(ctx context.Context, dir string) (snap *snapshot
 // vol's image when the snapshot was taken with a volume attached, otherwise a new
 // empty file of the VM's own. Two VMs therefore never share a writable slot.
 func (d *Driver) restore(ctx context.Context, snap *snapshot, vol *attachedVolume) (*vm, error) {
-	dir, err := os.MkdirTemp(d.cfg.StateDir, "warm-")
+	v, err := d.newVM("warm")
 	if err != nil {
 		return nil, err
 	}
-	cmd, api, err := d.startAPIProcess(dir)
-	if err != nil {
-		_ = os.RemoveAll(dir)
+	fail := func(err error) (*vm, error) {
+		d.stopVM(v)
 		return nil, err
+	}
+	// The snapshot recorded its rootfs and slots by their names in the home, so
+	// this home gets the same names before the load opens them.
+	rootfs := snap.rootfs
+	if rootfs == "" {
+		rootfs = d.rootfsPath
+	}
+	if rootfs != d.rootfsPath {
+		v.rootfsOverride = rootfs
+	}
+	if err := d.placeFile(v, rootfs, rootfsName, false); err != nil {
+		return fail(err)
+	}
+	stateName, err := d.placeSnapshotInput(v, snap.statePath, snapInStateName)
+	if err != nil {
+		return fail(err)
+	}
+	memName, err := d.placeSnapshotInput(v, snap.memPath, snapInMemName)
+	if err != nil {
+		return fail(err)
+	}
+	api, err := d.startAPIProcess(v)
+	if err != nil {
+		return fail(err)
 	}
 	if err := api.do("PUT", "/snapshot/load", map[string]any{
-		"snapshot_path": snap.statePath,
-		"mem_backend":   map[string]any{"backend_type": "File", "backend_path": snap.memPath},
+		"snapshot_path": stateName,
+		"mem_backend":   map[string]any{"backend_type": "File", "backend_path": memName},
 		"resume_vm":     false,
 	}); err != nil {
-		stopProc(cmd)
-		_ = os.RemoveAll(dir)
-		return nil, err
+		return fail(err)
 	}
-	v := &vm{dir: dir, udsPath: filepath.Join(dir, udsName), cmd: cmd, slotPath: filepath.Join(dir, slotFileName), vol: vol}
-	if err := createSlotFile(v.slotPath); err != nil {
-		_ = killVM(v)
-		return nil, err
+	// The state file is read by the load only; the memory file stays mapped.
+	if !filepath.IsAbs(stateName) {
+		_ = os.Remove(filepath.Join(v.dir, stateName))
+	}
+	if vol != nil {
+		if err := d.placeFile(v, vol.image, volumeName, true); err != nil {
+			return fail(err)
+		}
+		v.vol = vol
 	}
 	if err := setSlotBacking(api, v.slotBacking()); err != nil {
-		_ = killVM(v)
-		return nil, fmt.Errorf("point the volume slot of the restored VM: %w", err)
+		return fail(fmt.Errorf("point the volume slot of the restored VM: %w", err))
 	}
 	if err := api.do("PATCH", "/vm", map[string]any{"state": "Resumed"}); err != nil {
-		_ = killVM(v)
-		return nil, fmt.Errorf("resume the restored VM: %w", err)
+		return fail(fmt.Errorf("resume the restored VM: %w", err))
 	}
 	if err := d.waitReady(ctx, v); err != nil {
-		_ = killVM(v)
-		return nil, err
+		return fail(err)
 	}
 	return v, nil
 }
@@ -235,7 +266,7 @@ func (p *warmPool) fill() {
 		select {
 		case p.ch <- v:
 		case <-p.quit:
-			_ = killVM(v)
+			_ = p.d.killVM(v)
 			return
 		}
 	}
@@ -249,7 +280,7 @@ func (p *warmPool) drain() {
 	for {
 		select {
 		case v := <-p.ch:
-			_ = killVM(v)
+			_ = p.d.killVM(v)
 		default:
 			return
 		}

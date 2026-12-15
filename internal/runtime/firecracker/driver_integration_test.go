@@ -4,6 +4,8 @@
 //   - /dev/kvm accessible
 //   - LOOPSANDBOX_FC_BIN, _KERNEL, _ROOTFS pointing at real assets
 //     (firecracker binary, vmlinux, and the lsb-agent rootfs from scripts/fc-rootfs.sh)
+//   - optionally LOOPSANDBOX_FC_JAILER, to run every VM under the jailer; that
+//     needs root (make fc-test-jailer)
 //
 // Run with:  go test -tags=firecracker ./internal/runtime/firecracker/ -v
 package firecracker
@@ -50,6 +52,8 @@ func testDriver(t *testing.T) *Driver {
 		KernelPath:     os.Getenv("LOOPSANDBOX_FC_KERNEL"),
 		RootfsPath:     os.Getenv("LOOPSANDBOX_FC_ROOTFS"),
 		StateDir:       stateDir,
+		// Set, every test runs its VMs under the jailer (make fc-test-jailer).
+		JailerBin: os.Getenv("LOOPSANDBOX_FC_JAILER"),
 	})
 	if err != nil {
 		t.Fatalf("new firecracker driver: %v", err)
@@ -148,7 +152,7 @@ func TestFirecracker_warmpool_restore_is_ready(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restoreOne: %v", err)
 	}
-	t.Cleanup(func() { _ = killVM(v) })
+	t.Cleanup(func() { _ = d.killVM(v) })
 	d.adopt("warm-1", v)
 	res, err := d.Exec(ctx, "warm-1", runtime.ExecRequest{Cmd: []string{"echo", "-n", "warm"}})
 	if err != nil || string(res.Stdout) != "warm" {
