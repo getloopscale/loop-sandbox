@@ -47,7 +47,7 @@ func (d *Driver) Fork(ctx context.Context, parentID, forkID runtime.SandboxID) (
 		return nil, fmt.Errorf("fork: snapshot parent: %w", err)
 	}
 
-	forkVM, err := d.restore(ctx, &snapshot{statePath: statePath, memPath: memPath}, nil)
+	forkVM, err := d.restore(ctx, &snapshot{statePath: statePath, memPath: memPath, rootfs: d.rootfsHost(parent)}, nil)
 	if err != nil {
 		_ = os.RemoveAll(snapDir)
 		return nil, fmt.Errorf("fork: restore into new VM: %w", err)
@@ -58,20 +58,28 @@ func (d *Driver) Fork(ctx context.Context, parentID, forkID runtime.SandboxID) (
 	return d.adopt(forkID, forkVM), nil
 }
 
-// snapshotPaused writes a full snapshot of v, which the caller has already paused.
-// The snapshot records the shared snapshot slot as the volume slot, never a path
-// another VM could write. On return the slot points at v's own backing again,
-// whether or not the snapshot succeeded.
+// snapshotPaused writes a full snapshot of v, which the caller has already paused,
+// to statePath and memPath. The snapshot records the snapshot slot as the volume
+// slot, never a file another VM could write. On return the slot points at v's own
+// backing again, whether or not the snapshot succeeded.
 func (d *Driver) snapshotPaused(v *vm, statePath, memPath string) error {
 	api := v.api()
-	if err := setSlotBacking(api, d.snapshotSlotPath()); err != nil {
+	if err := setSlotBacking(api, snapSlotName); err != nil {
 		return fmt.Errorf("point the volume slot at the snapshot slot: %w", err)
 	}
+	// The VM writes the snapshot in its own home; the driver moves it out.
 	snapErr := api.do("PUT", "/snapshot/create", map[string]any{
-		"snapshot_path": statePath, "mem_file_path": memPath, "snapshot_type": "Full",
+		"snapshot_path": snapOutStateName, "mem_file_path": snapOutMemName, "snapshot_type": "Full",
 	})
 	if err := setSlotBacking(api, v.slotBacking()); err != nil && snapErr == nil {
 		snapErr = fmt.Errorf("point the volume slot back at %s: %w", v.slotBacking(), err)
+	}
+	if snapErr == nil {
+		snapErr = d.keepSnapshotOutput(v, statePath, memPath)
+	}
+	if snapErr != nil {
+		_ = os.Remove(filepath.Join(v.dir, snapOutStateName))
+		_ = os.Remove(filepath.Join(v.dir, snapOutMemName))
 	}
 	return snapErr
 }

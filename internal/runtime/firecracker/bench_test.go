@@ -44,7 +44,7 @@ func TestFirecracker_benchmark_provisioning(t *testing.T) {
 		if i > 0 { // discard warm-up
 			cold = append(cold, time.Since(start))
 		}
-		_ = killVM(v)
+		_ = d.killVM(v)
 	}
 
 	// --- warm path: restore from a base snapshot ---
@@ -62,7 +62,7 @@ func TestFirecracker_benchmark_provisioning(t *testing.T) {
 		if i > 0 { // discard warm-up
 			warm = append(warm, time.Since(start))
 		}
-		_ = killVM(v)
+		_ = d.killVM(v)
 	}
 
 	reportStats(t, "COLD (kernel boot)", cold)

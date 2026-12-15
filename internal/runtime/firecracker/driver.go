@@ -7,10 +7,12 @@ package firecracker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,12 @@ type Config struct {
 	BootReadyTimeout time.Duration // max wait for the agent to answer (default 10s)
 	MaxExecTimeout   time.Duration // hard ceiling for an exec round-trip (default 5m)
 	FileOpTimeout    time.Duration // deadline for a file op round-trip (default 60s)
+	// JailerBin, when set, runs every VM under the Firecracker jailer: chrooted to
+	// its own home, as a uid of its own from [JailerUIDBase, JailerUIDBase +
+	// JailerUIDCount). The jailer needs this process to run as root.
+	JailerBin      string
+	JailerUIDBase  int // first uid of the range (default 900000)
+	JailerUIDCount int // size of the range, the most VMs at once (default 10000)
 }
 
 func (c *Config) applyDefaults() {
@@ -54,6 +62,12 @@ func (c *Config) applyDefaults() {
 	if c.StateDir == "" {
 		c.StateDir = filepath.Join(os.TempDir(), "loopsandbox-fc")
 	}
+	if c.JailerUIDBase == 0 {
+		c.JailerUIDBase = defaultJailerUIDBase
+	}
+	if c.JailerUIDCount == 0 {
+		c.JailerUIDCount = defaultJailerUIDCount
+	}
 }
 
 // compile-time proof the driver satisfies the port.
@@ -71,20 +85,27 @@ type Driver struct {
 	// pausedVol holds the volume a sandbox had attached when it was paused, so Resume
 	// puts it back.
 	pausedVol map[runtime.SandboxID]*attachedVolume
+	// kernelPath and rootfsPath are the files VMs boot from: the configured ones, or
+	// under the jailer their copies staged inside StateDir.
+	kernelPath string
+	rootfsPath string
+	// uidInUse holds the jailer uids of the VMs alive now.
+	uidMu    sync.Mutex
+	uidInUse map[int]bool
 }
 
 // maxUnixSocketPath is the longest path a unix socket address can hold on Linux
 // (sizeof(sockaddr_un.sun_path) minus the terminating NUL).
 const maxUnixSocketPath = 107
 
-// maxVMDirName bounds the per-VM directory name under StateDir: sandbox ids are
-// "sbx_" plus a UUID (40 bytes); 48 leaves room for the fixed prefixes of the
-// temporary directories.
+// maxVMDirName bounds the per-VM directory name under StateDir. Without the
+// jailer a VM's home is a temporary directory named after a short prefix.
 const maxVMDirName = 48
 
-// New validates the config and returns a driver. It does NOT require root; the
-// microVM itself is the isolation boundary (jailer process-sandboxing is an
-// optional hardening layer, out of this baseline).
+// New validates the config and returns a driver. Without JailerBin it does not
+// need root, and the VMs run as this process's uid; with it, it needs root, and
+// every VM runs chrooted as a uid of its own. Running VMs as root without the
+// jailer is refused: an escape from the VMM would then be root on the node.
 func New(cfg Config) (*Driver, error) {
 	cfg.applyDefaults()
 	for _, p := range []struct{ name, path string }{
@@ -102,18 +123,34 @@ func New(cfg Config) (*Driver, error) {
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return nil, err
 	}
-	// Every VM has a vsock socket at StateDir/<vm dir>/vsock.sock, and a unix socket
-	// path is limited to 107 bytes. Past that limit no VM would ever become ready,
-	// so refuse the configuration here.
-	if longest := filepath.Join(cfg.StateDir, strings.Repeat("x", maxVMDirName), udsName); len(longest) > maxUnixSocketPath {
-		return nil, fmt.Errorf("firecracker: state dir %q is too long: a VM socket path would be %d bytes, over the %d byte limit of a unix socket",
-			cfg.StateDir, len(longest), maxUnixSocketPath)
-	}
 	d := &Driver{
 		cfg: cfg, vms: make(map[runtime.SandboxID]*vm),
 		paused: make(map[runtime.SandboxID]string), pausedVol: make(map[runtime.SandboxID]*attachedVolume),
+		kernelPath: cfg.KernelPath, rootfsPath: cfg.RootfsPath, uidInUse: make(map[int]bool),
 	}
-	if err := createSlotFile(d.snapshotSlotPath()); err != nil {
+	// Every VM has a vsock socket in its home, and a unix socket path is limited to
+	// 107 bytes. Past that limit no VM would ever become ready, so refuse the
+	// configuration here.
+	longest := filepath.Join(cfg.StateDir, strings.Repeat("x", maxVMDirName), udsName)
+	if d.jailed() {
+		longest = filepath.Join(d.jailBase(), filepath.Base(cfg.FirecrackerBin), strings.Repeat("x", jailIDLen), "root", udsName)
+	}
+	if len(longest) > maxUnixSocketPath {
+		return nil, fmt.Errorf("firecracker: state dir %q is too long: a VM socket path would be %d bytes, over the %d byte limit of a unix socket",
+			cfg.StateDir, len(longest), maxUnixSocketPath)
+	}
+	if d.jailed() {
+		if err := d.prepareJailer(); err != nil {
+			return nil, err
+		}
+		return d, nil
+	}
+	if os.Geteuid() == 0 {
+		return nil, errors.New("firecracker: refusing to run VMs as root without the jailer; set LOOPSANDBOX_FC_JAILER, or run as an unprivileged user with access to /dev/kvm")
+	}
+	// Snapshots taken before VM homes existed recorded this shared slot by its
+	// absolute path, and restoring one opens it.
+	if err := createSlotFile(filepath.Join(cfg.StateDir, snapSlotName)); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -121,12 +158,28 @@ func New(cfg Config) (*Driver, error) {
 
 // NewFromEnv builds a driver from LOOPSANDBOX_FC_* environment variables.
 func NewFromEnv() (*Driver, error) {
-	return New(Config{
+	cfg := Config{
 		FirecrackerBin: os.Getenv("LOOPSANDBOX_FC_BIN"),
 		KernelPath:     os.Getenv("LOOPSANDBOX_FC_KERNEL"),
 		RootfsPath:     os.Getenv("LOOPSANDBOX_FC_ROOTFS"),
 		StateDir:       os.Getenv("LOOPSANDBOX_FC_STATEDIR"),
-	})
+		JailerBin:      os.Getenv("LOOPSANDBOX_FC_JAILER"),
+	}
+	for _, e := range []struct {
+		name string
+		dst  *int
+	}{{"LOOPSANDBOX_FC_JAILER_UID_BASE", &cfg.JailerUIDBase}, {"LOOPSANDBOX_FC_JAILER_UID_COUNT", &cfg.JailerUIDCount}} {
+		raw := os.Getenv(e.name)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("firecracker: %s=%q is not a positive integer", e.name, raw)
+		}
+		*e.dst = n
+	}
+	return New(cfg)
 }
 
 // Name implements runtime.Driver.
@@ -166,21 +219,21 @@ func (d *Driver) provision(ctx context.Context, req runtime.CreateRequest) (*vm,
 
 // coldBoot boots a fresh microVM and waits for the agent to become ready.
 func (d *Driver) coldBoot(ctx context.Context, id runtime.SandboxID, rootfsImage string) (*vm, error) {
-	dir := filepath.Join(d.cfg.StateDir, sanitize(string(id)))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	v, err := d.newVM("vm")
+	if err != nil {
 		return nil, err
 	}
-	v := &vm{id: id, dir: dir, udsPath: filepath.Join(dir, "vsock.sock")}
+	v.id = id
 	// M17: boot from a template's built rootfs (read-only, like the default) when provided.
 	if rootfsImage != "" {
 		v.rootfsOverride = rootfsImage
 	}
-	_ = os.Remove(v.udsPath)
 	if err := d.boot(ctx, v); err != nil {
+		_ = d.killVM(v)
 		return nil, err
 	}
 	if err := d.waitReady(ctx, v); err != nil {
-		_ = killVM(v)
+		_ = d.killVM(v)
 		return nil, err
 	}
 	return v, nil
@@ -221,7 +274,7 @@ func (d *Driver) Destroy(_ context.Context, id runtime.SandboxID) error {
 	if !ok {
 		return nil
 	}
-	return killVM(v)
+	return d.killVM(v)
 }
 
 // lookup returns the VM for id or ErrSandboxNotFound.
@@ -356,21 +409,16 @@ func (d *Driver) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for id, v := range d.vms {
-		_ = killVM(v)
+		_ = d.killVM(v)
 		delete(d.vms, id)
 	}
 	return nil
 }
 
-// killVM stops the firecracker process and removes the VM's working dir.
-func killVM(v *vm) error {
-	if v.cmd != nil && v.cmd.Process != nil {
-		_ = v.cmd.Process.Kill()
-		_, _ = v.cmd.Process.Wait()
-	}
-	if v.dir != "" {
-		_ = os.RemoveAll(v.dir)
-	}
+// killVM stops the firecracker process, removes the VM's home and gives its uid
+// back.
+func (d *Driver) killVM(v *vm) error {
+	d.stopVM(v)
 	if v.snapDir != "" { // fork mem-backend storage — remove with the VM (M13)
 		_ = os.RemoveAll(v.snapDir)
 	}

@@ -6,6 +6,14 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+### Added
+
+- The `firecracker` driver can run every microVM under the Firecracker jailer. Set `LOOPSANDBOX_FC_JAILER` to the `jailer` binary and run the API as root: each VM then runs chrooted to a directory of its own, as a uid and gid of its own taken from `LOOPSANDBOX_FC_JAILER_UID_BASE` (default 900000) and `LOOPSANDBOX_FC_JAILER_UID_COUNT` (default 10000), and never as the API's user. (#79)
+
+### Changed
+
+- **BREAKING:** the `firecracker` driver no longer starts as root without `LOOPSANDBOX_FC_JAILER`, because its VMs would run as root and an escape from one VMM would be root on the node. Set the jailer, or run the API as a user that can open `/dev/kvm`. (#79)
+
 ## [0.5.0] - 2026-12-14
 
 ### Fixed

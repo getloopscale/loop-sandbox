@@ -301,6 +301,8 @@ The API and the worker read their configuration from environment variables.
 | `LOOPSANDBOX_AGENT_BIN` | unset; `/lsb-agent` in the published image | Path of a static `lsb-agent` binary. With it, the `container` driver runs the agent as the first process of every sandbox, which enables background processes, directory watches, code sessions and the interactive terminal, and reaps orphaned processes. |
 | `LOOPSANDBOX_CONTAINER_NETWORK` | unset | `on`, or a comma-separated list of IPv4 DNS resolvers (the default is `8.8.8.8`). With it, the `container` driver gives every sandbox a network and a second container that enforces its outbound rules. Needs `LOOPSANDBOX_AGENT_BIN`. Unset, a sandbox has no network at all. |
 | `LOOPSANDBOX_FC_BIN`, `LOOPSANDBOX_FC_KERNEL`, `LOOPSANDBOX_FC_ROOTFS`, `LOOPSANDBOX_FC_STATEDIR` | none | Firecracker binary, guest kernel, root filesystem and state directory. |
+| `LOOPSANDBOX_FC_JAILER` | unset | Path of the Firecracker `jailer` binary. Set, every microVM runs chrooted to its own directory as a uid of its own, never the API's; the API must run as root. Unset, the VMs run as the API's user, and the driver refuses to start as root. |
+| `LOOPSANDBOX_FC_JAILER_UID_BASE`, `LOOPSANDBOX_FC_JAILER_UID_COUNT` | `900000`, `10000` | The range of uids the jailer gives the VMs, one per VM alive. The count is the most VMs at once. |
 | `LOOPSANDBOX_FC_WARMPOOL` | `0` | Number of pre-booted microVMs kept ready for snapshot restore. |
 | `LOOPSANDBOX_ARTIFACT_BUCKET` | none | S3 bucket for artifact URLs. Related: `LOOPSANDBOX_ARTIFACT_REGION`, `_ENDPOINT`, `_ACCESS_KEY`, `_SECRET_KEY`. |
 | `LOOPSANDBOX_WEBHOOK_URL` | none | When set, sandbox created, exec and destroyed events are POSTed to this URL. |

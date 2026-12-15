@@ -28,14 +28,21 @@ if [ "$DRIVER" = "firecracker" ]; then
   export LOOPSANDBOX_FC_BIN="${LOOPSANDBOX_FC_BIN:-$FCDIR/firecracker}"
   export LOOPSANDBOX_FC_KERNEL="${LOOPSANDBOX_FC_KERNEL:-$FCDIR/vmlinux.bin}"
   export LOOPSANDBOX_FC_ROOTFS="${LOOPSANDBOX_FC_ROOTFS:-$FCDIR/rootfs-lsb.ext4}"
+  # With LOOPSANDBOX_FC_JAILER set, every VM runs under the jailer, which needs the
+  # API to run as root: the script starts it with sudo.
+  if [ -n "${LOOPSANDBOX_FC_JAILER:-}" ]; then
+    AS_ROOT="sudo --preserve-env"
+  fi
 fi
+AS_ROOT="${AS_ROOT:-}"
 
 API_PID=""
 API_LOG="$(mktemp)"
 cleanup() {
   status=$?
   set +e
-  [ -n "$API_PID" ] && kill "$API_PID" 2>/dev/null && wait "$API_PID" 2>/dev/null
+  # shellcheck disable=SC2086 # AS_ROOT is empty or a command and its flags
+  [ -n "$API_PID" ] && $AS_ROOT kill "$API_PID" 2>/dev/null && wait "$API_PID" 2>/dev/null
   docker rm -f "$PG_CONTAINER" >/dev/null 2>&1
   if [ "$status" -ne 0 ]; then
     echo "==> API log (last 30 lines):" >&2
@@ -82,7 +89,7 @@ LOOPSANDBOX_URL_SIGNING_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \
   LOOPSANDBOX_SECRETS_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
   LOOPSANDBOX_ADDR="127.0.0.1:${API_PORT}" LOOPSANDBOX_DRIVER="$DRIVER" \
   LOOPSANDBOX_EMBEDDED_WORKER=true LOOPSANDBOX_RECONCILE_INTERVAL=1s \
-  "$BIN/api" >"$API_LOG" 2>&1 &
+  $AS_ROOT "$BIN/api" >"$API_LOG" 2>&1 &
 API_PID=$!
 ready=""
 for _ in $(seq 1 60); do

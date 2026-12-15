@@ -187,8 +187,12 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - run: make fc-assets
+      # The driver tests run twice: as the runner user, the way a developer runs them,
+      # then as root with every VM under the jailer, the way the chart runs the API.
       - run: make fc-test
-      - run: make conformance DRIVER=firecracker
+      - run: make fc-test-jailer
+      - name: make conformance DRIVER=firecracker (VMs under the jailer)
+        run: LOOPSANDBOX_FC_JAILER="$HOME/.cache/loopsandbox/fc/jailer" make conformance DRIVER=firecracker
 
   gitleaks:
     name: secret scan (gitleaks)

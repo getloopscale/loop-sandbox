@@ -42,7 +42,11 @@ func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
 		_ = os.RemoveAll(pausedDir)
 		return fmt.Errorf("pause: freeze VM: %w", err)
 	}
-	if err := d.snapshotPaused(v, statePath, memPath); err != nil {
+	err = d.snapshotPaused(v, statePath, memPath)
+	if err == nil {
+		err = writeSnapshotRootfs(pausedDir, d.rootfsHost(v))
+	}
+	if err != nil {
 		// Snapshot failed — resume the VM so the sandbox is not left frozen, then report.
 		_ = api.do("PATCH", "/vm", map[string]any{"state": "Resumed"})
 		_ = os.RemoveAll(pausedDir)
@@ -62,10 +66,7 @@ func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
 		d.pausedVol[id] = v.vol
 	}
 	d.mu.Unlock()
-	stopProc(v.cmd)
-	if v.dir != "" {
-		_ = os.RemoveAll(v.dir)
-	}
+	d.stopVM(v)
 	if prevSnap != "" && prevSnap != pausedDir {
 		_ = os.RemoveAll(prevSnap)
 	}
@@ -85,7 +86,7 @@ func (d *Driver) Resume(ctx context.Context, id runtime.SandboxID) error {
 	statePath := filepath.Join(pausedDir, "snapshot_file")
 	memPath := filepath.Join(pausedDir, "mem_file")
 
-	v, err := d.restore(ctx, &snapshot{statePath: statePath, memPath: memPath}, vol)
+	v, err := d.restore(ctx, &snapshot{statePath: statePath, memPath: memPath, rootfs: readSnapshotRootfs(pausedDir, d.rootfsPath)}, vol)
 	if err != nil {
 		return fmt.Errorf("resume: restore VM: %w", err)
 	}

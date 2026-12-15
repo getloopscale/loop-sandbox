@@ -60,6 +60,10 @@ func (d *Driver) CreateSnapshot(_ context.Context, id runtime.SandboxID, snapsho
 		_ = os.RemoveAll(tmp)
 		return 0, fmt.Errorf("snapshot sandbox %s: %w", id, err)
 	}
+	if err := writeSnapshotRootfs(tmp, d.rootfsHost(v)); err != nil {
+		_ = os.RemoveAll(tmp)
+		return 0, fmt.Errorf("snapshot %s: %w", snapshotID, err)
+	}
 	var size int64
 	for _, p := range []string{statePath, memPath} {
 		info, err := os.Stat(p)
@@ -79,7 +83,10 @@ func (d *Driver) CreateSnapshot(_ context.Context, id runtime.SandboxID, snapsho
 // RestoreSnapshot starts a new VM from the snapshot.
 func (d *Driver) RestoreSnapshot(ctx context.Context, snapshotID string, newID runtime.SandboxID) (*runtime.Sandbox, error) {
 	dir := d.namedSnapshotDir(snapshotID)
-	snap := &snapshot{statePath: filepath.Join(dir, snapshotStateFile), memPath: filepath.Join(dir, snapshotMemFile)}
+	snap := &snapshot{
+		statePath: filepath.Join(dir, snapshotStateFile), memPath: filepath.Join(dir, snapshotMemFile),
+		rootfs: readSnapshotRootfs(dir, d.rootfsPath),
+	}
 	if _, err := os.Stat(snap.statePath); errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: %s", runtime.ErrSnapshotNotFound, snapshotID)
 	}
