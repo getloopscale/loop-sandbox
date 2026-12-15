@@ -1,4 +1,4 @@
-//go:build !fakedriver && fakedriver
+//go:build !fakedriver
 
 package main
 
