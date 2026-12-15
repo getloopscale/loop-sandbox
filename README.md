@@ -303,6 +303,7 @@ The API and the worker read their configuration from environment variables.
 | `LOOPSANDBOX_CONTAINER_NETWORK` | unset | `on`, or a comma-separated list of IPv4 DNS resolvers (the default is `8.8.8.8`). With it, the `container` driver gives every sandbox a network and a second container that enforces its outbound rules. Needs `LOOPSANDBOX_AGENT_BIN`. Unset, a sandbox has no network at all. |
 | `LOOPSANDBOX_FC_BIN`, `LOOPSANDBOX_FC_KERNEL`, `LOOPSANDBOX_FC_ROOTFS`, `LOOPSANDBOX_FC_STATEDIR` | none | Firecracker binary, guest kernel, root filesystem and state directory. |
 | `LOOPSANDBOX_FC_SNAPSHOT_KEY` | a random key per process | 64 hexadecimal characters (`openssl rand -hex 32`). Seals the guest memory of paused sandboxes and named snapshots on disk. With the random key, a named snapshot cannot be restored after the API restarts. |
+| `LOOPSANDBOX_FC_SNAPSHOT_BUCKET` | unset | S3 bucket for the sealed files of paused sandboxes and named snapshots. Set, a paused sandbox keeps no files on the node, and a snapshot the node no longer has is fetched back on restore. Credentials and region come from the AWS SDK default chain (on EKS, the pod's role through IRSA or Pod Identity, and `AWS_REGION`); no access key is read. Related: `LOOPSANDBOX_FC_SNAPSHOT_PREFIX` (key prefix) and `LOOPSANDBOX_FC_SNAPSHOT_ENDPOINT` (an S3 compatible server other than AWS). |
 | `LOOPSANDBOX_FC_JAILER` | unset | Path of the Firecracker `jailer` binary. Set, every microVM runs chrooted to its own directory as a uid of its own, never the API's; the API must run as root. Unset, the VMs run as the API's user, and the driver refuses to start as root. |
 | `LOOPSANDBOX_FC_JAILER_UID_BASE`, `LOOPSANDBOX_FC_JAILER_UID_COUNT` | `900000`, `10000` | The range of uids the jailer gives the VMs, one per VM alive. The count is the most VMs at once. |
 | `LOOPSANDBOX_FC_NETWORK` | unset | `on`, or a comma-separated list of IPv4 DNS resolvers (the default is `8.8.8.8`). Needs `LOOPSANDBOX_FC_JAILER`. With it, every microVM gets a network interface in a network namespace of its own, and its outbound traffic goes through a proxy in the API that applies the sandbox's `allow_out` and `deny_out` rules and never reaches the metadata service, private, loopback or link-local addresses. Unset, a sandbox has no network at all. |
@@ -347,7 +348,9 @@ Dependencies are vendored in `vendor/`. The build also works without that direct
   (`firecracker.snapshotKey.existingSecret`); the render fails while either, or the node
   selector, is missing. Its pod is privileged for the jailer, takes `/dev/kvm` from the node or
   from a device plugin (`firecracker.kvmResource`), keeps its state on a PersistentVolumeClaim
-  and does not use Docker. It ships no database password: set `postgres.password`
+  and does not use Docker. `firecracker.snapshotStore.bucket` keeps paused sandboxes and snapshots in S3,
+  reached with the role of the service account in `serviceAccount` (IRSA or EKS Pod Identity), with
+  no access key. It ships no database password: set `postgres.password`
   or `postgres.existingSecret`, or turn the bundled PostgreSQL off and name the Secret that holds
   your own connection string in `externalDatabase.existingSecret`. The bundled PostgreSQL accepts
   network connections over TLS only.
