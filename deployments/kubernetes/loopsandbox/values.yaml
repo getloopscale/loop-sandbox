@@ -16,6 +16,32 @@ api:
   replicas: 1
   port: 8080
 
+# How the API authenticates its callers. standalone: the API's own keys. gateway: a gateway
+# such as loop-console authenticates the customer and signs each request with an Ed25519 key,
+# and the API trusts the public keys of that Secret (separated by commas) and nothing else.
+auth:
+  mode: standalone
+  gateway:
+    publicKeys:
+      existingSecret: ""
+      key: public-keys
+    # The plan every tenant of the gateway gets: starter, pro or team.
+    tenantPlan: starter
+
+# A Secret whose `key` entry is 64 hexadecimal characters (openssl rand -hex 32). It seals the
+# secrets tenants store. Without it the secrets endpoints answer 501.
+secretsKey:
+  existingSecret: ""
+  key: key
+
+# An entry for callers outside the cluster. Off by default: the Service serves the cluster.
+ingress:
+  enabled: false
+  className: ""
+  # Required when enabled.
+  host: ""
+  annotations: {}
+
 # The service account of the API pod. On EKS, the role it takes (IRSA annotation
 # eks.amazonaws.com/role-arn, or an EKS Pod Identity association) is how the API reaches
 # AWS, such as the firecracker snapshot bucket.
@@ -29,8 +55,12 @@ serviceAccount:
 # node group with KVM (on EKS, m8i or c8i instances with nested virtualization). The
 # render fails while a value marked required is empty.
 firecracker:
-  # Required. Directory on the node that holds firecracker, jailer, vmlinux.bin and
-  # rootfs-lsb.ext4 (scripts/fc-assets.sh builds them). The node group puts it there.
+  # One of the two is required. They hold firecracker, jailer, vmlinux.bin and
+  # rootfs-lsb.ext4. The image is ghcr.io/getloopscale/loopsandbox-firecracker, published
+  # with the same tags as the API's: use the tag of image.tag, since the root filesystem
+  # carries the sandbox agent of that commit. An init container copies the files to the pod.
+  assetsImage: ""
+  # Or a directory already on the node (scripts/fc-assets.sh builds one).
   assetsHostPath: ""
   # Required. Labels of the KVM nodes; the API runs only there.
   nodeSelector: {}
@@ -66,7 +96,8 @@ firecracker:
   # name (devices.kubevirt.io/kvm, for example) asks a KVM device plugin for it instead.
   kvmResource: ""
 
-# The bundled PostgreSQL: one replica and no volume, for a local or evaluation install. The API
+# The bundled PostgreSQL: one replica, for a local, evaluation or test install. Without
+# storage.size it has no volume, and its data goes with its pod. The API
 # and the worker reach it over TLS (sslmode=require) with a certificate the chart generates, and
 # the server refuses connections without TLS. The chart ships no password: set
 # postgres.password, or name an existing Secret with a `password` key in
@@ -78,6 +109,9 @@ postgres:
   user: postgres
   password: ""
   existingSecret: ""
+  storage:
+    size: ""
+    storageClassName: ""
 
 # A database you run yourself, used when postgres.enabled is false (RDS on EKS, for example).
 # The chart reads the whole connection string from this Secret and never renders it. Use

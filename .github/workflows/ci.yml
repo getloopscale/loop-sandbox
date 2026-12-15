@@ -5,7 +5,8 @@ name: ci
 #
 # Tiers (2026-12-11):
 # - Pull request into develop or workspace: vet, lint, build, unit tests, SDK tests, the Helm
-#   chart check, the container images, gitleaks and actionlint. Workspace pull requests come from Dependabot.
+#   chart check, the container images, gitleaks and actionlint. Workspace pull requests come
+#   from Dependabot.
 # - Push to develop, pull request into main, nightly and on demand: all of the above plus the
 #   race detector on the unit tests, integration, and conformance against the container and
 #   firecracker drivers. The firecracker run boots real microVMs and needs /dev/kvm, which the

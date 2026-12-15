@@ -12,11 +12,17 @@ All notable changes to this project are recorded in this file. The format follow
 - The `firecracker` driver can give each sandbox a network. With `LOOPSANDBOX_FC_NETWORK` and the jailer set, every microVM gets a network interface in a network namespace of its own, and its outbound traffic goes through a proxy that applies the sandbox's `allow_out` and `deny_out` rules. A sandbox never reaches the metadata service, the API, the node's network or another sandbox. (#80)
 - `POST /v1/sandboxes` takes `cpu_count` and `memory_mb`, and the sandbox reports them. The `firecracker` driver boots the microVM with that many vCPUs and that much memory, and a fork or a resumed sandbox keeps them; the `container` driver sets them as the container's limits. `LOOPSANDBOX_MAX_SANDBOX_CPU_COUNT` (default 8) and `LOOPSANDBOX_MAX_SANDBOX_MEMORY_MB` (default 8192) cap them, and the TypeScript and Python SDKs carry both fields. (#81)
 - The `firecracker` driver can keep paused sandboxes and named snapshots in S3. With `LOOPSANDBOX_FC_SNAPSHOT_BUCKET` set, the sealed files go to the bucket, a paused sandbox keeps none on the node, and a restore fetches a snapshot the node no longer has. Credentials come from the AWS SDK default chain, such as IRSA or EKS Pod Identity, never from a static key. The Helm chart sets the bucket from `firecracker.snapshotStore` and can create the API's service account with an IRSA role annotation (`serviceAccount`). (#93)
+- The image `ghcr.io/getloopscale/loopsandbox-firecracker` holds what the `firecracker` driver boots microVMs from: firecracker, the jailer, the guest kernel and a root filesystem with the sandbox agent. It has the same tags as `loopsandbox`. With `firecracker.assetsImage` the Helm chart copies the files into the API's pod, so the node needs nothing but KVM. (#99, #100)
+- The Helm chart sets how the API authenticates its callers (`auth`), reads the key that seals tenants' secrets from a Secret (`secretsKey`), can expose the API through an Ingress (`ingress`), and can keep the bundled PostgreSQL on a volume (`postgres.storage`). Each develop build publishes the chart to `oci://ghcr.io/getloopscale/charts/loopsandbox`. (#99, #100)
 
 ### Changed
 
 - The Helm chart runs the `firecracker` driver. With `driver: firecracker` it renders one API replica that runs the worker loops itself, pinned to the nodes in `firecracker.nodeSelector` and tolerating the taint of a dedicated node group, with `/dev/kvm` from the node or from a device plugin, the Firecracker assets from `firecracker.assetsHostPath`, the snapshot key from a Secret and its state on a PersistentVolumeClaim. Every microVM runs under the jailer, and the pod uses no Docker socket. The render now fails with a message that names the missing value instead of refusing the driver. (#83)
 - **BREAKING:** the `firecracker` driver no longer starts as root without `LOOPSANDBOX_FC_JAILER`, because its VMs would run as root and an escape from one VMM would be root on the node. Set the jailer, or run the API as a user that can open `/dev/kvm`. (#79)
+
+### Fixed
+
+- The published image has `mkfs.ext4` and `e2fsck`. Without them the `firecracker` driver could not create a volume or finish a template build. (#98, #100)
 
 ### Security
 
