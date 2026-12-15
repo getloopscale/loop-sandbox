@@ -6,6 +6,12 @@ metadata:
     app: {{ .Release.Name }}-api
 spec:
   replicas: {{ .Values.api.replicas }}
+  {{- if eq .Values.driver "firecracker" }}
+  # The state volume is ReadWriteOnce and the microVMs live in the API process: the old
+  # pod goes before the new one starts.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app: {{ .Release.Name }}-api
@@ -14,6 +20,16 @@ spec:
       labels:
         app: {{ .Release.Name }}-api
     spec:
+      {{- if eq .Values.driver "firecracker" }}
+      nodeSelector:
+        {{- range $k, $v := .Values.firecracker.nodeSelector }}
+        {{ $k }}: {{ $v | toString | quote }}
+        {{- end }}
+      {{- with .Values.firecracker.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
       containers:
         - name: api
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
@@ -27,6 +43,27 @@ spec:
             {{- if eq .Values.driver "container" }}
             - name: DOCKER_HOST
               value: "unix://{{ .Values.dockerSocket }}"
+            {{- end }}
+            {{- if eq .Values.driver "firecracker" }}
+            - name: LOOPSANDBOX_FC_BIN
+              value: /opt/firecracker/firecracker
+            - name: LOOPSANDBOX_FC_JAILER
+              value: /opt/firecracker/jailer
+            - name: LOOPSANDBOX_FC_KERNEL
+              value: /opt/firecracker/vmlinux.bin
+            - name: LOOPSANDBOX_FC_ROOTFS
+              value: /opt/firecracker/rootfs-lsb.ext4
+            - name: LOOPSANDBOX_FC_STATEDIR
+              value: /var/lib/loopsandbox
+            - name: LOOPSANDBOX_FC_NETWORK
+              value: {{ .Values.firecracker.network | quote }}
+            - name: LOOPSANDBOX_FC_WARMPOOL
+              value: {{ .Values.firecracker.warmPool | quote }}
+            - name: LOOPSANDBOX_FC_SNAPSHOT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.firecracker.snapshotKey.existingSecret }}
+                  key: {{ .Values.firecracker.snapshotKey.key }}
             {{- end }}
           ports:
             - containerPort: {{ .Values.api.port }}
@@ -50,12 +87,54 @@ spec:
             - name: docker-socket
               mountPath: {{ .Values.dockerSocket }}
           {{- end }}
+          {{- if eq .Values.driver "firecracker" }}
+          # The API starts every microVM through the Firecracker jailer, which runs as root
+          # and needs what an unprivileged pod cannot have: it creates device nodes and
+          # chroots for each VM, mounts a tmpfs in each one, and builds a network namespace,
+          # a tap device and nftables rules per sandbox. Privileged is the one setting that
+          # grants all of it. Each VM then runs as a uid of its own, never as root.
+          securityContext:
+            runAsUser: 0
+            privileged: true
+          {{- with .Values.firecracker.kvmResource }}
+          resources:
+            limits:
+              {{ . }}: 1
+          {{- end }}
+          volumeMounts:
+            - name: firecracker-assets
+              mountPath: /opt/firecracker
+              readOnly: true
+            - name: firecracker-state
+              mountPath: /var/lib/loopsandbox
+            {{- if not .Values.firecracker.kvmResource }}
+            - name: kvm
+              mountPath: /dev/kvm
+            {{- end }}
+          {{- end }}
       {{- if eq .Values.driver "container" }}
       volumes:
         - name: docker-socket
           hostPath:
             path: {{ .Values.dockerSocket }}
             type: Socket
+      {{- end }}
+      {{- if eq .Values.driver "firecracker" }}
+      volumes:
+        - name: firecracker-assets
+          hostPath:
+            path: {{ .Values.firecracker.assetsHostPath }}
+            type: Directory
+        - name: firecracker-state
+          persistentVolumeClaim:
+            claimName: {{ include "loopsandbox.firecrackerStateClaim" . }}
+        {{- if not .Values.firecracker.kvmResource }}
+        # A node without KVM has no /dev/kvm, and the pod does not start there.
+        - name: kvm
+          hostPath:
+            path: /dev/kvm
+            type: CharDevice
+        {{- end }}
       {{- end }}
 ---
 apiVersion: v1

@@ -3,10 +3,9 @@ image:
   tag: dev
   pullPolicy: IfNotPresent
 
-# Runtime driver of the API and the worker. The chart runs only container (a hardened
-# container on the node's Docker daemon) and refuses any other value. The firecracker
-# driver needs /dev/kvm and its assets on the node and runs without a separate worker:
-# run its API outside this chart. There is no fake driver in the image.
+# Runtime driver: container (a hardened container on the node's Docker daemon) or
+# firecracker (a microVM per sandbox, on nodes with KVM; see firecracker below). Any
+# other value fails the render. There is no fake driver in the image.
 driver: container
 # The container driver talks to the node's Docker daemon through this socket. Whoever
 # controls the API controls the node through it: run code you do not trust with the
@@ -16,6 +15,41 @@ dockerSocket: /var/run/docker.sock
 api:
   replicas: 1
   port: 8080
+
+# The firecracker driver. Its API holds the microVMs, runs the worker loops itself and
+# keeps its state on one volume, so it runs as a single replica on a node of a dedicated
+# node group with KVM (on EKS, m8i or c8i instances with nested virtualization). The
+# render fails while a value marked required is empty.
+firecracker:
+  # Required. Directory on the node that holds firecracker, jailer, vmlinux.bin and
+  # rootfs-lsb.ext4 (scripts/fc-assets.sh builds them). The node group puts it there.
+  assetsHostPath: ""
+  # Required. Labels of the KVM nodes; the API runs only there.
+  nodeSelector: {}
+  # The dedicated node group is tainted so that nothing else lands on it.
+  tolerations:
+    - key: loopsandbox/firecracker
+      operator: Exists
+      effect: NoSchedule
+  # Required. A Secret with a `key` entry: 64 hexadecimal characters
+  # (openssl rand -hex 32) that seal paused sandboxes and snapshots at rest.
+  snapshotKey:
+    existingSecret: ""
+    key: key
+  # Gives every sandbox a network, filtered by its allow_out and deny_out rules:
+  # "on", "off", or a comma-separated list of IPv4 DNS resolvers.
+  network: "on"
+  # MicroVMs kept booted and ready to hand out.
+  warmPool: 0
+  # The state directory: VM homes, paused sandboxes, snapshots and volumes. Either an
+  # existing claim, or a claim the chart creates with this size and storage class.
+  state:
+    existingClaim: ""
+    size: 100Gi
+    storageClassName: ""
+  # Where the node's /dev/kvm comes from: hostPath mounts the device file; a resource
+  # name (devices.kubevirt.io/kvm, for example) asks a KVM device plugin for it instead.
+  kvmResource: ""
 
 # The bundled PostgreSQL: one replica and no volume, for a local or evaluation install. The API
 # and the worker reach it over TLS (sslmode=require) with a certificate the chart generates, and

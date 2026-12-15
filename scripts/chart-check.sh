@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Render the Helm chart for each value of `driver` and for each way to give it a database, and
 # check what comes out.
-# The chart runs only the container driver; any other value must fail to render,
-# so no install starts pods that exit at startup. Exit 0 = every check passed.
+# The chart runs the container driver, and the firecracker driver when every value that
+# mode needs is set. Any other driver, or firecracker with a value missing, must fail to
+# render with a message that names the value, so no install starts pods that exit at
+# startup. Exit 0 = every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CHART=deployments/kubernetes/loopsandbox
@@ -49,7 +51,7 @@ else
   ko "driver=container sets LOOPSANDBOX_DRIVER on the API and the worker"
 fi
 
-for driver in firecracker fake ""; do
+for driver in fake ""; do
   if out="$(render "$driver")"; then
     ko "driver='$driver' is refused (it rendered)"
     grep -E '^  name: x-|value: "' <<<"$out" | sed 's/^/    /'
@@ -107,6 +109,52 @@ if [ "$(grep -A3 'name: DATABASE_URL' <<<"$out" | grep -c 'name: rds-url$')" -eq
   ok "an external database: the URL comes from its Secret and no PostgreSQL is rendered"
 else
   ko "an external database: the URL comes from its Secret and no PostgreSQL is rendered"
+fi
+
+# The firecracker driver on a dedicated node group with KVM.
+FC=(--set driver=firecracker --set postgres.password="$PW"
+  --set firecracker.assetsHostPath=/opt/firecracker
+  --set firecracker.snapshotKey.existingSecret=fc-snapshot-key
+  --set-string firecracker.nodeSelector.loopsandbox/firecracker=true)
+for missing in assetsHostPath snapshotKey.existingSecret nodeSelector; do
+  args=()
+  for ((i = 0; i < ${#FC[@]}; i += 2)); do
+    [[ "${FC[i + 1]}" == firecracker.$missing* ]] || args+=("${FC[i]}" "${FC[i + 1]}")
+  done
+  refused "driver=firecracker without firecracker.$missing is refused" "firecracker.$missing is required" "${args[@]}"
+done
+refused "driver=firecracker with more than one API replica is refused" "one API replica" "${FC[@]}" --set api.replicas=2
+
+if out="$(helm template x "$CHART" "${FC[@]}" 2>&1)"; then
+  ok "driver=firecracker renders with the required values"
+else
+  ko "driver=firecracker renders with the required values"
+  echo "$out"
+fi
+api="$(awk '/^# Source: loopsandbox\/templates\/api.yaml/{p=1;next} /^# Source:/{p=0} p' <<<"$out")"
+check() { if grep -qE -- "$2" <<<"$api"; then ok "driver=firecracker: $1"; else ko "driver=firecracker: $1"; fi; }
+check "the API runs the firecracker driver" 'value: "firecracker"'
+check "the API is pinned to the KVM nodes" 'loopsandbox/firecracker: "true"'
+check "the API tolerates the taint of the dedicated node group" 'key: loopsandbox/firecracker'
+check "/dev/kvm is mounted from the node as a character device" 'type: CharDevice'
+check "every VM runs under the jailer" 'name: LOOPSANDBOX_FC_JAILER'
+check "the state directory is on a PersistentVolumeClaim" 'claimName: x-firecracker-state'
+check "the snapshot key comes from its Secret" 'name: fc-snapshot-key'
+check "the API replaces its pod instead of rolling, so two never share the state" 'type: Recreate'
+if grep -q 'docker' <<<"$out"; then
+  ko "driver=firecracker: nothing mounts or names the Docker socket"
+else
+  ok "driver=firecracker: nothing mounts or names the Docker socket"
+fi
+if grep -q '^  name: x-worker$' <<<"$out"; then
+  ko "driver=firecracker: no separate worker, since the API runs the worker loops"
+else
+  ok "driver=firecracker: no separate worker, since the API runs the worker loops"
+fi
+if grep -q '^kind: PersistentVolumeClaim' <<<"$out"; then
+  ok "driver=firecracker: the chart renders the state PersistentVolumeClaim"
+else
+  ko "driver=firecracker: the chart renders the state PersistentVolumeClaim"
 fi
 
 echo "chart-check: $pass passed, $fail failed"
