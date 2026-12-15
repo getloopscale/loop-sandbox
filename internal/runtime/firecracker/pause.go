@@ -34,28 +34,28 @@ func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
 	if err := os.MkdirAll(pausedDir, 0o700); err != nil {
 		return err
 	}
-	statePath := filepath.Join(pausedDir, "snapshot_file")
-	memPath := filepath.Join(pausedDir, "mem_file")
-
 	api := v.api()
 	if err := api.do("PATCH", "/vm", map[string]any{"state": "Paused"}); err != nil {
 		_ = os.RemoveAll(pausedDir)
 		return fmt.Errorf("pause: freeze VM: %w", err)
 	}
-	err = d.snapshotPaused(v, statePath, memPath)
-	if err == nil {
-		err = writeSnapshotRootfs(pausedDir, d.rootfsHost(v))
+	// Firecracker writes the snapshot into memory; only its sealed form reaches the disk.
+	mem, snapErr := d.snapshotPaused(v)
+	if snapErr == nil {
+		snapErr = d.sealInto(mem, pausedDir, pauseBinding(string(id)))
+		mem.Close()
 	}
-	if err != nil {
+	if snapErr == nil {
+		snapErr = writeSnapshotRootfs(pausedDir, d.rootfsHost(v))
+	}
+	if snapErr != nil {
 		// Snapshot failed — resume the VM so the sandbox is not left frozen, then report.
 		_ = api.do("PATCH", "/vm", map[string]any{"state": "Resumed"})
 		_ = os.RemoveAll(pausedDir)
-		return fmt.Errorf("pause: snapshot: %w", err)
+		return fmt.Errorf("pause: snapshot: %w", snapErr)
 	}
 
-	// Compute is now captured on disk — kill the VM process to release CPU/RAM. The prior
-	// resume's mem-backend (if any) is no longer needed.
-	prevSnap := v.snapDir
+	// The memory is now sealed on disk, so the VM process can go and release its CPU and RAM.
 	d.mu.Lock()
 	delete(d.vms, id)
 	d.paused[id] = pausedDir
@@ -67,9 +67,6 @@ func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
 	}
 	d.mu.Unlock()
 	d.stopVM(v)
-	if prevSnap != "" && prevSnap != pausedDir {
-		_ = os.RemoveAll(prevSnap)
-	}
 	return nil
 }
 
@@ -83,17 +80,20 @@ func (d *Driver) Resume(ctx context.Context, id runtime.SandboxID) error {
 	if !ok {
 		return runtime.ErrSandboxNotFound
 	}
-	statePath := filepath.Join(pausedDir, "snapshot_file")
-	memPath := filepath.Join(pausedDir, "mem_file")
-
-	v, err := d.restore(ctx, &snapshot{statePath: statePath, memPath: memPath, rootfs: readSnapshotRootfs(pausedDir, d.rootfsPath)}, vol)
+	mem, err := d.openFrom(pausedDir, pauseBinding(string(id)))
+	if err != nil {
+		return fmt.Errorf("resume: %w", err)
+	}
+	snap := mem.paths()
+	snap.rootfs = readSnapshotRootfs(pausedDir, d.rootfsPath)
+	v, err := d.restore(ctx, snap, vol)
+	// Firecracker maps the memory privately during the load, so neither the copy in
+	// memory nor the sealed files are needed once it is done.
+	mem.Close()
 	if err != nil {
 		return fmt.Errorf("resume: restore VM: %w", err)
 	}
-	// The state file is only needed for /snapshot/load; the mem_file stays mmapped for the
-	// VM's life, so keep pausedDir as the VM's snapDir (reaped on Destroy).
-	_ = os.Remove(statePath)
-	v.snapDir = pausedDir
+	_ = os.RemoveAll(pausedDir)
 
 	d.mu.Lock()
 	delete(d.paused, id)

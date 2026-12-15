@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -26,6 +27,12 @@ const (
 	vmConfigName    = "vm.json"
 	snapInStateName = "snapshot.in"
 	snapInMemName   = "mem.in"
+	// snapTmpDir holds, under the jailer, the snapshots a VM writes and the ones it
+	// is restored from that carry tenant memory. It is a tmpfs, so they never
+	// reach a disk (see sealed.go).
+	snapTmpDir = "snap"
+	// snapTmpSlackMiB is room in that tmpfs beyond the guest memory, for the state file.
+	snapTmpSlackMiB = 64
 	// A VM restored from a snapshot keeps mem.in mapped for its whole life, so a
 	// snapshot of that VM is written under other names: writing it to mem.in would
 	// truncate the file the VM's memory comes from.
@@ -141,6 +148,16 @@ func (d *Driver) newVM(prefix string) (*vm, error) {
 	if err := v.own(v.dir); err != nil {
 		return fail(err)
 	}
+	if d.jailed() {
+		snapDir := filepath.Join(v.dir, snapTmpDir)
+		if err := os.Mkdir(snapDir, 0o700); err != nil {
+			return fail(err)
+		}
+		if err := mountSnapTmpfs(snapDir, v.uid, d.cfg.MemMiB+snapTmpSlackMiB); err != nil {
+			return fail(err)
+		}
+		v.snapMounted = true
+	}
 	for _, slot := range []string{slotFileName, snapSlotName} {
 		p := filepath.Join(v.dir, slot)
 		if err := createSlotFile(p); err != nil {
@@ -238,6 +255,10 @@ func (d *Driver) startFirecracker(v *vm, logName string, args ...string) (*exec.
 // not touch snapDir; killVM does.
 func (d *Driver) stopVM(v *vm) {
 	stopProc(v.cmd)
+	if v.snapMounted {
+		unmountSnapTmpfs(filepath.Join(v.dir, snapTmpDir))
+		v.snapMounted = false
+	}
 	if v.home != "" {
 		_ = os.RemoveAll(v.home)
 	}
@@ -264,6 +285,43 @@ func (d *Driver) keepSnapshotOutput(v *vm, statePath, memPath string) error {
 		}
 	}
 	return nil
+}
+
+// takeSnapshotFiles opens the snapshot a jailed VM wrote into its tmpfs and
+// unlinks it there: the open files keep it in RAM, and the VM can no longer change it.
+func takeSnapshotFiles(statePath, memPath string) (*memSnapshot, error) {
+	var files [2]*os.File
+	for i, p := range []string{statePath, memPath} {
+		f, err := os.Open(p)
+		if err != nil {
+			for _, g := range files[:i] {
+				_ = g.Close()
+			}
+			return nil, fmt.Errorf("take the snapshot the VM wrote: %w", err)
+		}
+		_ = os.Remove(p)
+		files[i] = f
+	}
+	return &memSnapshot{state: &memFile{f: files[0]}, mem: &memFile{f: files[1]}}, nil
+}
+
+// placeSnapshotInput makes a snapshot file the VM loads visible in its home and
+// returns the name to load it by. A file of this process's memory (a fork, a
+// resume, a restore) holds tenant memory: without the jailer the VM opens it
+// where it is, and under the jailer it is copied into the VM's tmpfs. A file on
+// disk (the warm pool's base snapshot) is linked in.
+func (d *Driver) placeSnapshotInput(v *vm, src, name string) (string, error) {
+	if !strings.HasPrefix(src, "/proc/") {
+		return name, d.placeFile(v, src, name, false)
+	}
+	if !d.jailed() {
+		return src, nil
+	}
+	rel := filepath.Join(snapTmpDir, name)
+	if err := copyFile(src, filepath.Join(v.dir, rel)); err != nil {
+		return "", fmt.Errorf("copy %s into the VM's tmpfs: %w", name, err)
+	}
+	return rel, v.own(filepath.Join(v.dir, rel))
 }
 
 // snapshotRootfsFile records, next to a stored snapshot, the host path of the

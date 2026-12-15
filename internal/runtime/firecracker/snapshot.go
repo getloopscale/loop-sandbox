@@ -14,13 +14,13 @@ import (
 var _ runtime.SnapshotDriver = (*Driver)(nil)
 
 // Named snapshots live in StateDir/snapshots/<id>/ as the two files Firecracker
-// writes: the VM state and the guest memory. A restored VM maps the memory file
-// privately, so any number of sandboxes can start from one snapshot, and the
-// files can be unlinked while those sandboxes run.
-const (
-	snapshotStateFile = "snapshot_file"
-	snapshotMemFile   = "mem_file"
-)
+// writes, the VM state and the guest memory, each sealed (see sealed.go). A
+// restore opens them into memory, so any number of sandboxes can start from one
+// snapshot, and the files can be removed while those sandboxes run.
+//
+// snapshotStateFile is the clear text state file of a snapshot taken before
+// snapshots were sealed; such a snapshot is refused.
+const snapshotStateFile = "snapshot_file"
 
 func (d *Driver) namedSnapshotDir(snapshotID string) string {
 	return filepath.Join(d.cfg.StateDir, "snapshots", sanitize(snapshotID))
@@ -55,23 +55,25 @@ func (d *Driver) CreateSnapshot(_ context.Context, id runtime.SandboxID, snapsho
 	if err != nil {
 		return 0, fmt.Errorf("create a directory for snapshot %s: %w", snapshotID, err)
 	}
-	statePath, memPath := filepath.Join(tmp, snapshotStateFile), filepath.Join(tmp, snapshotMemFile)
-	if err := d.snapshotAndResume(v, statePath, memPath); err != nil {
+	mem, err := d.snapshotAndResume(v)
+	if err != nil {
 		_ = os.RemoveAll(tmp)
 		return 0, fmt.Errorf("snapshot sandbox %s: %w", id, err)
+	}
+	defer mem.Close()
+	// The sandbox runs again; sealing the copy in memory does not hold it up.
+	if err := d.sealInto(mem, tmp, snapshotBinding(snapshotID)); err != nil {
+		_ = os.RemoveAll(tmp)
+		return 0, fmt.Errorf("snapshot %s: %w", snapshotID, err)
 	}
 	if err := writeSnapshotRootfs(tmp, d.rootfsHost(v)); err != nil {
 		_ = os.RemoveAll(tmp)
 		return 0, fmt.Errorf("snapshot %s: %w", snapshotID, err)
 	}
-	var size int64
-	for _, p := range []string{statePath, memPath} {
-		info, err := os.Stat(p)
-		if err != nil {
-			_ = os.RemoveAll(tmp)
-			return 0, fmt.Errorf("snapshot %s: %w", snapshotID, err)
-		}
-		size += info.Size()
+	size, err := sealedSize(tmp)
+	if err != nil {
+		_ = os.RemoveAll(tmp)
+		return 0, fmt.Errorf("snapshot %s: %w", snapshotID, err)
 	}
 	if err := os.Rename(tmp, dir); err != nil {
 		_ = os.RemoveAll(tmp)
@@ -83,13 +85,17 @@ func (d *Driver) CreateSnapshot(_ context.Context, id runtime.SandboxID, snapsho
 // RestoreSnapshot starts a new VM from the snapshot.
 func (d *Driver) RestoreSnapshot(ctx context.Context, snapshotID string, newID runtime.SandboxID) (*runtime.Sandbox, error) {
 	dir := d.namedSnapshotDir(snapshotID)
-	snap := &snapshot{
-		statePath: filepath.Join(dir, snapshotStateFile), memPath: filepath.Join(dir, snapshotMemFile),
-		rootfs: readSnapshotRootfs(dir, d.rootfsPath),
-	}
-	if _, err := os.Stat(snap.statePath); errors.Is(err, fs.ErrNotExist) {
+	mem, err := d.openFrom(dir, snapshotBinding(snapshotID))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: %s", runtime.ErrSnapshotNotFound, snapshotID)
 	}
+	if err != nil {
+		return nil, fmt.Errorf("restore snapshot %s: %w", snapshotID, err)
+	}
+	// Firecracker maps the memory privately during the load, so the copy here can go.
+	defer mem.Close()
+	snap := mem.paths()
+	snap.rootfs = readSnapshotRootfs(dir, d.rootfsPath)
 	v, err := d.restore(ctx, snap, nil)
 	if err != nil {
 		return nil, fmt.Errorf("restore snapshot %s: %w", snapshotID, err)

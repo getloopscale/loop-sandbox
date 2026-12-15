@@ -301,6 +301,7 @@ The API and the worker read their configuration from environment variables.
 | `LOOPSANDBOX_AGENT_BIN` | unset; `/lsb-agent` in the published image | Path of a static `lsb-agent` binary. With it, the `container` driver runs the agent as the first process of every sandbox, which enables background processes, directory watches, code sessions and the interactive terminal, and reaps orphaned processes. |
 | `LOOPSANDBOX_CONTAINER_NETWORK` | unset | `on`, or a comma-separated list of IPv4 DNS resolvers (the default is `8.8.8.8`). With it, the `container` driver gives every sandbox a network and a second container that enforces its outbound rules. Needs `LOOPSANDBOX_AGENT_BIN`. Unset, a sandbox has no network at all. |
 | `LOOPSANDBOX_FC_BIN`, `LOOPSANDBOX_FC_KERNEL`, `LOOPSANDBOX_FC_ROOTFS`, `LOOPSANDBOX_FC_STATEDIR` | none | Firecracker binary, guest kernel, root filesystem and state directory. |
+| `LOOPSANDBOX_FC_SNAPSHOT_KEY` | a random key per process | 64 hexadecimal characters (`openssl rand -hex 32`). Seals the guest memory of paused sandboxes and named snapshots on disk. With the random key, a named snapshot cannot be restored after the API restarts. |
 | `LOOPSANDBOX_FC_JAILER` | unset | Path of the Firecracker `jailer` binary. Set, every microVM runs chrooted to its own directory as a uid of its own, never the API's; the API must run as root. Unset, the VMs run as the API's user, and the driver refuses to start as root. |
 | `LOOPSANDBOX_FC_JAILER_UID_BASE`, `LOOPSANDBOX_FC_JAILER_UID_COUNT` | `900000`, `10000` | The range of uids the jailer gives the VMs, one per VM alive. The count is the most VMs at once. |
 | `LOOPSANDBOX_FC_WARMPOOL` | `0` | Number of pre-booted microVMs kept ready for snapshot restore. |
@@ -338,7 +339,10 @@ Dependencies are vendored in `vendor/`. The build also works without that direct
   They are not production deployments.
 - `deployments/kubernetes/loopsandbox` is a Helm chart for the API, the worker, PostgreSQL and NATS.
   It runs the `container` driver only and refuses `driver: firecracker`, which needs `/dev/kvm`
-  and the Firecracker assets on the node.
+  and the Firecracker assets on the node. It ships no database password: set `postgres.password`
+  or `postgres.existingSecret`, or turn the bundled PostgreSQL off and name the Secret that holds
+  your own connection string in `externalDatabase.existingSecret`. The bundled PostgreSQL accepts
+  network connections over TLS only.
 - `deployments/terraform/eks-metal` is a Terraform reference for an EKS node group on bare metal.
   It has been checked with `terraform validate` and has not been applied to a real account.
 

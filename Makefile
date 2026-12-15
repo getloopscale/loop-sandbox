@@ -25,7 +25,7 @@ lint:
 	golangci-lint run --build-tags=fakedriver ./...
 
 helm-lint: ## helm lint, and render the chart for each driver value
-	helm lint $(CHART)
+	helm lint $(CHART) --set postgres.password=lint-only-password
 	./scripts/chart-check.sh
 
 build:

@@ -32,68 +32,83 @@ func (d *Driver) Fork(ctx context.Context, parentID, forkID runtime.SandboxID) (
 			runtime.ErrVolumeConflict, parentID, parent.vol.id)
 	}
 
-	// Snapshot into DRIVER-OWNED storage (not the parent's dir): the fork's mem_file is
-	// mmapped for the fork's whole life, so it must NOT be destroyed when the PARENT is
-	// destroyed. It is cleaned up with the FORK (killVM removes v.snapDir).
-	snapDir, err := os.MkdirTemp(d.cfg.StateDir, "fork-snap-")
+	// The parent's memory goes to the fork through memory, never through the disk, so
+	// the secrets a parent process holds are not written to the host.
+	mem, err := d.snapshotAndResume(parent)
 	if err != nil {
-		return nil, err
-	}
-	statePath := filepath.Join(snapDir, "snapshot_file")
-	memPath := filepath.Join(snapDir, "mem_file")
-
-	if err := d.snapshotAndResume(parent, statePath, memPath); err != nil {
-		_ = os.RemoveAll(snapDir)
 		return nil, fmt.Errorf("fork: snapshot parent: %w", err)
 	}
-
-	forkVM, err := d.restore(ctx, &snapshot{statePath: statePath, memPath: memPath, rootfs: d.rootfsHost(parent)}, nil)
+	// Firecracker maps the memory privately during the load, so the copy here can go.
+	defer mem.Close()
+	snap := mem.paths()
+	snap.rootfs = d.rootfsHost(parent)
+	forkVM, err := d.restore(ctx, snap, nil)
 	if err != nil {
-		_ = os.RemoveAll(snapDir)
 		return nil, fmt.Errorf("fork: restore into new VM: %w", err)
 	}
-	// The VM state file is only needed for /snapshot/load; the mem_file remains mmapped.
-	_ = os.Remove(statePath)
-	forkVM.snapDir = snapDir // reaped when the fork is destroyed
 	return d.adopt(forkID, forkVM), nil
 }
 
 // snapshotPaused writes a full snapshot of v, which the caller has already paused,
-// to statePath and memPath. The snapshot records the snapshot slot as the volume
+// into memory and returns it. The snapshot records the snapshot slot as the volume
 // slot, never a file another VM could write. On return the slot points at v's own
 // backing again, whether or not the snapshot succeeded.
-func (d *Driver) snapshotPaused(v *vm, statePath, memPath string) error {
+//
+// Without the jailer, Firecracker writes into in-memory files of this process.
+// Under the jailer it cannot reach them from its chroot, so it writes into the
+// tmpfs of its home, which is RAM as well, and the driver takes the files from
+// there.
+func (d *Driver) snapshotPaused(v *vm) (*memSnapshot, error) {
+	var mem *memSnapshot
+	statePath, memPath := filepath.Join(snapTmpDir, snapOutStateName), filepath.Join(snapTmpDir, snapOutMemName)
+	if !d.jailed() {
+		var err error
+		if mem, err = newMemSnapshot(); err != nil {
+			return nil, err
+		}
+		statePath, memPath = mem.paths().statePath, mem.paths().memPath
+	}
 	api := v.api()
 	if err := setSlotBacking(api, snapSlotName); err != nil {
-		return fmt.Errorf("point the volume slot at the snapshot slot: %w", err)
+		if mem != nil {
+			mem.Close()
+		}
+		return nil, fmt.Errorf("point the volume slot at the snapshot slot: %w", err)
 	}
-	// The VM writes the snapshot in its own home; the driver moves it out.
 	snapErr := api.do("PUT", "/snapshot/create", map[string]any{
-		"snapshot_path": snapOutStateName, "mem_file_path": snapOutMemName, "snapshot_type": "Full",
+		"snapshot_path": statePath, "mem_file_path": memPath, "snapshot_type": "Full",
 	})
 	if err := setSlotBacking(api, v.slotBacking()); err != nil && snapErr == nil {
 		snapErr = fmt.Errorf("point the volume slot back at %s: %w", v.slotBacking(), err)
 	}
-	if snapErr == nil {
-		snapErr = d.keepSnapshotOutput(v, statePath, memPath)
+	if snapErr == nil && mem == nil {
+		mem, snapErr = takeSnapshotFiles(filepath.Join(v.dir, statePath), filepath.Join(v.dir, memPath))
 	}
 	if snapErr != nil {
-		_ = os.Remove(filepath.Join(v.dir, snapOutStateName))
-		_ = os.Remove(filepath.Join(v.dir, snapOutMemName))
+		if mem != nil {
+			mem.Close()
+		}
+		if d.jailed() {
+			_ = os.Remove(filepath.Join(v.dir, statePath))
+			_ = os.Remove(filepath.Join(v.dir, memPath))
+		}
+		return nil, snapErr
 	}
-	return snapErr
+	return mem, nil
 }
 
-// snapshotAndResume pauses v, snapshots it and resumes it. v is resumed even when
-// the snapshot fails, so a failed fork never leaves the parent frozen.
-func (d *Driver) snapshotAndResume(v *vm, statePath, memPath string) error {
+// snapshotAndResume pauses v, snapshots it into memory and resumes it. v is
+// resumed even when the snapshot fails, so a failed fork never leaves the parent
+// frozen.
+func (d *Driver) snapshotAndResume(v *vm) (*memSnapshot, error) {
 	api := v.api()
 	if err := api.do("PATCH", "/vm", map[string]any{"state": "Paused"}); err != nil {
-		return fmt.Errorf("pause VM: %w", err)
+		return nil, fmt.Errorf("pause VM: %w", err)
 	}
-	snapErr := d.snapshotPaused(v, statePath, memPath)
+	mem, snapErr := d.snapshotPaused(v)
 	if err := api.do("PATCH", "/vm", map[string]any{"state": "Resumed"}); err != nil && snapErr == nil {
-		snapErr = fmt.Errorf("resume VM: %w", err)
+		mem.Close()
+		mem, snapErr = nil, fmt.Errorf("resume VM: %w", err)
 	}
-	return snapErr
+	return mem, snapErr
 }

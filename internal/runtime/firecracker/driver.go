@@ -7,9 +7,12 @@ package firecracker
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +22,8 @@ import (
 
 	"github.com/getloopscale/loop-sandbox/internal/agentproto"
 	"github.com/getloopscale/loop-sandbox/internal/runtime"
+	"github.com/getloopscale/loop-sandbox/internal/sealedfile"
+	"github.com/getloopscale/loop-sandbox/internal/secretbox"
 )
 
 // maxExecOutput caps captured output host-side (the agent also caps in-guest).
@@ -35,6 +40,10 @@ type Config struct {
 	BootReadyTimeout time.Duration // max wait for the agent to answer (default 10s)
 	MaxExecTimeout   time.Duration // hard ceiling for an exec round-trip (default 5m)
 	FileOpTimeout    time.Duration // deadline for a file op round-trip (default 60s)
+	// SnapshotKey seals the guest memory of paused sandboxes and named snapshots at
+	// rest. Nil means a random key for this process: what it seals cannot be opened
+	// after a restart.
+	SnapshotKey sealedfile.KeyWrapper
 	// JailerBin, when set, runs every VM under the Firecracker jailer: chrooted to
 	// its own home, as a uid of its own from [JailerUIDBase, JailerUIDBase +
 	// JailerUIDCount). The jailer needs this process to run as root.
@@ -85,6 +94,8 @@ type Driver struct {
 	// pausedVol holds the volume a sandbox had attached when it was paused, so Resume
 	// puts it back.
 	pausedVol map[runtime.SandboxID]*attachedVolume
+	// snapshotKey seals snapshot and pause files (see sealed.go).
+	snapshotKey sealedfile.KeyWrapper
 	// kernelPath and rootfsPath are the files VMs boot from: the configured ones, or
 	// under the jailer their copies staged inside StateDir.
 	kernelPath string
@@ -123,10 +134,23 @@ func New(cfg Config) (*Driver, error) {
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return nil, err
 	}
+	snapshotKey := cfg.SnapshotKey
+	if snapshotKey == nil {
+		key := make([]byte, secretbox.KeySize)
+		if _, err := rand.Read(key); err != nil {
+			return nil, fmt.Errorf("firecracker: read a snapshot key: %w", err)
+		}
+		box, err := secretbox.New(key)
+		if err != nil {
+			return nil, fmt.Errorf("firecracker: %w", err)
+		}
+		snapshotKey = box
+	}
 	d := &Driver{
 		cfg: cfg, vms: make(map[runtime.SandboxID]*vm),
 		paused: make(map[runtime.SandboxID]string), pausedVol: make(map[runtime.SandboxID]*attachedVolume),
-		kernelPath: cfg.KernelPath, rootfsPath: cfg.RootfsPath, uidInUse: make(map[int]bool),
+		snapshotKey: snapshotKey,
+		kernelPath:  cfg.KernelPath, rootfsPath: cfg.RootfsPath, uidInUse: make(map[int]bool),
 	}
 	// Every VM has a vsock socket in its home, and a unix socket path is limited to
 	// 107 bytes. Past that limit no VM would ever become ready, so refuse the
@@ -157,6 +181,9 @@ func New(cfg Config) (*Driver, error) {
 }
 
 // NewFromEnv builds a driver from LOOPSANDBOX_FC_* environment variables.
+// LOOPSANDBOX_FC_SNAPSHOT_KEY, 64 hexadecimal characters, is the key that seals
+// snapshots and paused sandboxes at rest. Without it the driver uses a random key,
+// and named snapshots cannot be restored after the process restarts.
 func NewFromEnv() (*Driver, error) {
 	cfg := Config{
 		FirecrackerBin: os.Getenv("LOOPSANDBOX_FC_BIN"),
@@ -178,6 +205,19 @@ func NewFromEnv() (*Driver, error) {
 			return nil, fmt.Errorf("firecracker: %s=%q is not a positive integer", e.name, raw)
 		}
 		*e.dst = n
+	}
+	if raw := os.Getenv("LOOPSANDBOX_FC_SNAPSHOT_KEY"); raw != "" {
+		key, err := hex.DecodeString(raw)
+		if err != nil || len(key) != secretbox.KeySize {
+			return nil, errors.New("LOOPSANDBOX_FC_SNAPSHOT_KEY: want 64 hexadecimal characters, such as the output of `openssl rand -hex 32`")
+		}
+		box, err := secretbox.New(key)
+		if err != nil {
+			return nil, fmt.Errorf("LOOPSANDBOX_FC_SNAPSHOT_KEY: %w", err)
+		}
+		cfg.SnapshotKey = box
+	} else {
+		slog.Warn("LOOPSANDBOX_FC_SNAPSHOT_KEY is not set: snapshots are sealed with a random key, and a named snapshot cannot be restored after this process restarts")
 	}
 	return New(cfg)
 }
@@ -419,9 +459,6 @@ func (d *Driver) Close() error {
 // back.
 func (d *Driver) killVM(v *vm) error {
 	d.stopVM(v)
-	if v.snapDir != "" { // fork mem-backend storage — remove with the VM (M13)
-		_ = os.RemoveAll(v.snapDir)
-	}
 	return nil
 }
 

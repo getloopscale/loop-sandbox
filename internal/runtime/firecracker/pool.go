@@ -184,10 +184,12 @@ func (d *Driver) restore(ctx context.Context, snap *snapshot, vol *attachedVolum
 	if err := d.placeFile(v, rootfs, rootfsName, false); err != nil {
 		return fail(err)
 	}
-	if err := d.placeFile(v, snap.statePath, snapInStateName, false); err != nil {
+	stateName, err := d.placeSnapshotInput(v, snap.statePath, snapInStateName)
+	if err != nil {
 		return fail(err)
 	}
-	if err := d.placeFile(v, snap.memPath, snapInMemName, false); err != nil {
+	memName, err := d.placeSnapshotInput(v, snap.memPath, snapInMemName)
+	if err != nil {
 		return fail(err)
 	}
 	api, err := d.startAPIProcess(v)
@@ -195,14 +197,16 @@ func (d *Driver) restore(ctx context.Context, snap *snapshot, vol *attachedVolum
 		return fail(err)
 	}
 	if err := api.do("PUT", "/snapshot/load", map[string]any{
-		"snapshot_path": snapInStateName,
-		"mem_backend":   map[string]any{"backend_type": "File", "backend_path": snapInMemName},
+		"snapshot_path": stateName,
+		"mem_backend":   map[string]any{"backend_type": "File", "backend_path": memName},
 		"resume_vm":     false,
 	}); err != nil {
 		return fail(err)
 	}
 	// The state file is read by the load only; the memory file stays mapped.
-	_ = os.Remove(filepath.Join(v.dir, snapInStateName))
+	if !filepath.IsAbs(stateName) {
+		_ = os.Remove(filepath.Join(v.dir, stateName))
+	}
 	if vol != nil {
 		if err := d.placeFile(v, vol.image, volumeName, true); err != nil {
 			return fail(err)
