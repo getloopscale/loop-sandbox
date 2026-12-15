@@ -301,6 +301,7 @@ The API and the worker read their configuration from environment variables.
 | `LOOPSANDBOX_AGENT_BIN` | unset; `/lsb-agent` in the published image | Path of a static `lsb-agent` binary. With it, the `container` driver runs the agent as the first process of every sandbox, which enables background processes, directory watches, code sessions and the interactive terminal, and reaps orphaned processes. |
 | `LOOPSANDBOX_CONTAINER_NETWORK` | unset | `on`, or a comma-separated list of IPv4 DNS resolvers (the default is `8.8.8.8`). With it, the `container` driver gives every sandbox a network and a second container that enforces its outbound rules. Needs `LOOPSANDBOX_AGENT_BIN`. Unset, a sandbox has no network at all. |
 | `LOOPSANDBOX_FC_BIN`, `LOOPSANDBOX_FC_KERNEL`, `LOOPSANDBOX_FC_ROOTFS`, `LOOPSANDBOX_FC_STATEDIR` | none | Firecracker binary, guest kernel, root filesystem and state directory. |
+| `LOOPSANDBOX_FC_SNAPSHOT_KEY` | a random key per process | 64 hexadecimal characters (`openssl rand -hex 32`). Seals the guest memory of paused sandboxes and named snapshots on disk. With the random key, a named snapshot cannot be restored after the API restarts. |
 | `LOOPSANDBOX_FC_WARMPOOL` | `0` | Number of pre-booted microVMs kept ready for snapshot restore. |
 | `LOOPSANDBOX_ARTIFACT_BUCKET` | none | S3 bucket for artifact URLs. Related: `LOOPSANDBOX_ARTIFACT_REGION`, `_ENDPOINT`, `_ACCESS_KEY`, `_SECRET_KEY`. |
 | `LOOPSANDBOX_WEBHOOK_URL` | none | When set, sandbox created, exec and destroyed events are POSTed to this URL. |

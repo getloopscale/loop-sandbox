@@ -92,9 +92,11 @@ keys, so it also runs against a deployment that is already up.
 - A secret is encrypted at rest and no API response, log line or span carries its value, and that
   is where the protection ends. Inside a sandbox that names it the value is an environment
   variable, so the code that runs there can read it and send it wherever that sandbox can reach.
-  Whoever is root on the host can read it from the environment of the process. A
-  snapshot or a pause taken while a process holds the value writes it to the host disk with the
-  rest of the memory. There is no key rotation yet: changing `LOOPSANDBOX_SECRETS_KEY` makes the
+  Whoever is root on the host can read it from the environment of the process. With the
+  `firecracker` driver, a snapshot or a pause taken while a process holds the value stores the
+  guest memory on the host disk sealed with AES-256-GCM under a data key of its own, wrapped by
+  `LOOPSANDBOX_FC_SNAPSHOT_KEY`; the clear text exists only in memory, during the snapshot and
+  the restore. There is no key rotation yet: changing `LOOPSANDBOX_SECRETS_KEY` makes the
   stored secrets unreadable until they are written again.
 - Revoking an API key does not revoke the signed file URLs that key requested. They stop working
   when they expire, within one hour, or when the sandbox is destroyed.

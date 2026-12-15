@@ -33,9 +33,6 @@ type vm struct {
 	// forkMu serializes fork operations against THIS vm (a fork pauses/snapshots/resumes
 	// the live VM — concurrent forks of the same parent must not interleave). M13.
 	forkMu sync.Mutex
-	// snapDir, when set, is driver-owned storage holding this VM's restored mem-backend
-	// file (for a fork); removed on Destroy so it does not outlive the VM. M13.
-	snapDir string
 	// slotPath is this VM's own empty backing file for the volume slot drive (see
 	// volume.go). vol is the volume attached to the slot, nil when it is empty.
 	// Both are guarded by forkMu.

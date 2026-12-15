@@ -3,8 +3,6 @@ package firecracker
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/getloopscale/loop-sandbox/internal/runtime"
 )
@@ -32,29 +30,22 @@ func (d *Driver) Fork(ctx context.Context, parentID, forkID runtime.SandboxID) (
 			runtime.ErrVolumeConflict, parentID, parent.vol.id)
 	}
 
-	// Snapshot into DRIVER-OWNED storage (not the parent's dir): the fork's mem_file is
-	// mmapped for the fork's whole life, so it must NOT be destroyed when the PARENT is
-	// destroyed. It is cleaned up with the FORK (killVM removes v.snapDir).
-	snapDir, err := os.MkdirTemp(d.cfg.StateDir, "fork-snap-")
+	// The parent's memory goes to the fork through memory, never through the disk, so
+	// the secrets a parent process holds are not written to the host.
+	mem, err := newMemSnapshot()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("fork: %w", err)
 	}
-	statePath := filepath.Join(snapDir, "snapshot_file")
-	memPath := filepath.Join(snapDir, "mem_file")
-
-	if err := d.snapshotAndResume(parent, statePath, memPath); err != nil {
-		_ = os.RemoveAll(snapDir)
+	// Firecracker maps the memory privately during the load, so the copy here can go.
+	defer mem.Close()
+	if err := d.snapshotAndResume(parent, mem.paths().statePath, mem.paths().memPath); err != nil {
 		return nil, fmt.Errorf("fork: snapshot parent: %w", err)
 	}
 
-	forkVM, err := d.restore(ctx, &snapshot{statePath: statePath, memPath: memPath}, nil)
+	forkVM, err := d.restore(ctx, mem.paths(), nil)
 	if err != nil {
-		_ = os.RemoveAll(snapDir)
 		return nil, fmt.Errorf("fork: restore into new VM: %w", err)
 	}
-	// The VM state file is only needed for /snapshot/load; the mem_file remains mmapped.
-	_ = os.Remove(statePath)
-	forkVM.snapDir = snapDir // reaped when the fork is destroyed
 	return d.adopt(forkID, forkVM), nil
 }
 

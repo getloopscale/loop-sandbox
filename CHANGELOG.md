@@ -6,6 +6,10 @@ All notable changes to this project are recorded in this file. The format follow
 
 ## [Unreleased]
 
+### Security
+
+- The `firecracker` driver no longer writes guest memory to disk in clear text. A pause, a named snapshot and a fork held every secret a running process had in its environment in a plain `mem_file` under the state directory. Pause and snapshot files are now sealed with AES-256-GCM under a data key per file, wrapped by `LOOPSANDBOX_FC_SNAPSHOT_KEY`, and a fork copies the memory through RAM only. Without the key the driver uses a random one per process, and named snapshots cannot be restored after a restart. Snapshots taken before this change are refused with an error that asks to take them again. (#82)
+
 ## [0.5.0] - 2026-12-14
 
 ### Fixed
