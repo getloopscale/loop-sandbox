@@ -60,6 +60,14 @@ func TestFirecracker_jailer_runs_every_vm_as_its_own_uid_in_its_own_chroot(t *te
 	if err := d.Resume(ctx, "jail-b"); err != nil {
 		t.Fatalf("Resume: %v", err)
 	}
+	// A restored VM keeps the memory it was loaded from mapped, so it must still
+	// have room to snapshot again.
+	if err := d.Pause(ctx, "jail-b"); err != nil {
+		t.Fatalf("Pause a resumed sandbox: %v", err)
+	}
+	if err := d.Resume(ctx, "jail-b"); err != nil {
+		t.Fatalf("Resume again: %v", err)
+	}
 
 	apiUID := os.Geteuid()
 	seen := map[int]runtime.SandboxID{}

@@ -153,7 +153,7 @@ func (d *Driver) newVM(prefix string) (*vm, error) {
 		if err := os.Mkdir(snapDir, 0o700); err != nil {
 			return fail(err)
 		}
-		if err := mountSnapTmpfs(snapDir, v.uid, d.cfg.MemMiB+snapTmpSlackMiB); err != nil {
+		if err := mountSnapTmpfs(snapDir, v.uid, snapTmpfsMiB(d.cfg.MemMiB)); err != nil {
 			return fail(err)
 		}
 		v.snapMounted = true
@@ -251,8 +251,7 @@ func (d *Driver) startFirecracker(v *vm, logName string, args ...string) (*exec.
 	return cmd, nil
 }
 
-// stopVM kills the VM's process, removes its home and gives its uid back. It does
-// not touch snapDir; killVM does.
+// stopVM kills the VM's process, removes its home and gives its uid back.
 func (d *Driver) stopVM(v *vm) {
 	stopProc(v.cmd)
 	if v.snapMounted {
@@ -304,6 +303,12 @@ func takeSnapshotFiles(statePath, memPath string) (*memSnapshot, error) {
 	}
 	return &memSnapshot{state: &memFile{f: files[0]}, mem: &memFile{f: files[1]}}, nil
 }
+
+// snapTmpfsMiB is the size of the snapshot tmpfs of a VM with memMiB of memory.
+// A restored VM keeps the memory file it was loaded from mapped for its whole life,
+// so a snapshot it takes later needs room for a second copy. The size is a limit:
+// the tmpfs uses only the RAM its files fill.
+func snapTmpfsMiB(memMiB int) int { return 2*memMiB + snapTmpSlackMiB }
 
 // placeSnapshotInput makes a snapshot file the VM loads visible in its home and
 // returns the name to load it by. A file of this process's memory (a fork, a
