@@ -5,7 +5,8 @@ name: ci
 #
 # Tiers (2026-12-11):
 # - Pull request into develop or workspace: vet, lint, build, unit tests, SDK tests, the Helm
-#   chart check, gitleaks and actionlint. Workspace pull requests come from Dependabot.
+#   chart check, the container images, gitleaks and actionlint. Workspace pull requests come
+#   from Dependabot.
 # - Push to develop, pull request into main, nightly and on demand: all of the above plus the
 #   race detector on the unit tests, integration, and conformance against the container and
 #   firecracker drivers. The firecracker run boots real microVMs and needs /dev/kvm, which the
@@ -136,6 +137,18 @@ jobs:
       # The hosted runner image ships helm.
       - run: make helm-lint
 
+  image:
+    name: container images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --target firecracker-assets --tag loopsandbox-firecracker:check .
+      - run: docker build --tag loopsandbox:check .
+      - run: scripts/image-check.sh loopsandbox:check loopsandbox-firecracker:check
+
   integration:
     name: integration tests (PostgreSQL)
     # develop tier: skipped on a pull request into develop or workspace, run on the push to
@@ -230,7 +243,7 @@ jobs:
 
   gate:
     name: PR gate
-    needs: [static, unit, sdk, chart, integration, conformance-container, conformance-firecracker, gitleaks, actionlint]
+    needs: [static, unit, sdk, chart, image, integration, conformance-container, conformance-firecracker, gitleaks, actionlint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

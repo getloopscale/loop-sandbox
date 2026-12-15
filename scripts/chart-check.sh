@@ -121,7 +121,7 @@ for missing in assetsHostPath snapshotKey.existingSecret nodeSelector; do
   for ((i = 0; i < ${#FC[@]}; i += 2)); do
     [[ "${FC[i + 1]}" == firecracker.$missing* ]] || args+=("${FC[i]}" "${FC[i + 1]}")
   done
-  refused "driver=firecracker without firecracker.$missing is refused" "firecracker.$missing is required" "${args[@]}"
+  refused "driver=firecracker without firecracker.$missing is refused" "firecracker.$missing.* is required" "${args[@]}"
 done
 refused "driver=firecracker with more than one API replica is refused" "one API replica" "${FC[@]}" --set api.replicas=2
 
@@ -169,6 +169,55 @@ if grep -q 'name: LOOPSANDBOX_FC_SNAPSHOT_BUCKET' <<<"$out" && grep -q 'value: "
 else
   ko "driver=firecracker: the snapshot bucket is reached with the service account's role and no access key"
 fi
+
+# The assets: from a directory of the node, or from an image an init container copies them from.
+IMG=("${FC[@]:0:4}" "${FC[@]:6}" --set firecracker.assetsImage=registry.example/loopsandbox-firecracker:abc)
+refused "driver=firecracker with two sources of the assets is refused" "firecracker.assetsImage and firecracker.assetsHostPath" \
+  "${FC[@]}" --set firecracker.assetsImage=registry.example/loopsandbox-firecracker:abc
+expect() { # expect NAME OUTPUT PATTERN...: every pattern is in the output
+  local name="$1" text="$2" pattern
+  shift 2
+  for pattern in "$@"; do
+    grep -qE -- "$pattern" <<<"$text" || { ko "$name (no '$pattern')"; return 0; }
+  done
+  ok "$name"
+}
+out="$(helm template x "$CHART" "${IMG[@]}" 2>&1)" || { ko "firecracker.assetsImage renders"; echo "$out"; }
+expect "firecracker.assetsImage: an init container copies the assets to a volume of the pod" "$out" \
+  'initContainers:' 'image: "registry.example/loopsandbox-firecracker:abc"' 'emptyDir: \{\}'
+if grep -q 'path: /opt/firecracker$' <<<"$out"; then
+  ko "firecracker.assetsImage: nothing is expected on the node"
+else
+  ok "firecracker.assetsImage: nothing is expected on the node"
+fi
+
+# Authentication, and the key that seals the tenants' secrets.
+out="$(render container)"
+expect "the API authenticates its own keys unless told otherwise" "$out" 'name: LOOPSANDBOX_AUTH' 'value: "standalone"'
+refused "auth.mode=gateway without public keys is refused" "auth.gateway.publicKeys.existingSecret is required" \
+  --set postgres.password="$PW" --set auth.mode=gateway
+refused "an unknown auth.mode is refused" "auth.mode" --set postgres.password="$PW" --set auth.mode=open
+out="$(helm template x "$CHART" --set postgres.password="$PW" --set auth.mode=gateway --set auth.gateway.tenantPlan=team \
+  --set auth.gateway.publicKeys.existingSecret=gateway-keys --set secretsKey.existingSecret=secrets-key 2>&1)" ||
+  { ko "auth.mode=gateway renders"; echo "$out"; }
+expect "auth.mode=gateway trusts the keys of its Secret and sets the tenants' plan" "$out" \
+  'value: "gateway"' 'name: LOOPSANDBOX_GATEWAY_PUBKEYS' 'name: gateway-keys' 'name: LOOPSANDBOX_GATEWAY_TENANT_PLAN' 'value: "team"'
+expect "the key of the tenants' secrets comes from its Secret" "$out" 'name: LOOPSANDBOX_SECRETS_KEY' 'name: secrets-key'
+
+# A way in from another cluster.
+if grep -q '^kind: Ingress' <<<"$out"; then ko "no Ingress by default"; else ok "no Ingress by default"; fi
+out="$(helm template x "$CHART" --set postgres.password="$PW" --set ingress.enabled=true --set ingress.className=alb \
+  --set ingress.host=sandbox.example.com --set ingress.annotations."alb\.ingress\.kubernetes\.io/scheme"=internal 2>&1)" ||
+  { ko "ingress.enabled renders"; echo "$out"; }
+expect "ingress.enabled sends its host to the API's Service" "$out" '^kind: Ingress' 'ingressClassName: "?alb' \
+  'host: "sandbox.example.com"' 'alb.ingress.kubernetes.io/scheme: internal' 'name: x-api$'
+refused "an Ingress without a host is refused" "ingress.host is required" --set postgres.password="$PW" --set ingress.enabled=true
+
+# The bundled PostgreSQL keeps its data on a claim when it is given a size.
+out="$(helm template x "$CHART" --set postgres.password="$PW" --set postgres.storage.size=5Gi 2>&1)" ||
+  { ko "postgres.storage.size renders"; echo "$out"; }
+expect "postgres.storage.size: the data is on a claim, and the old pod goes before the new one" "$out" \
+  '^kind: PersistentVolumeClaim' 'storage: 5Gi' 'claimName: x-postgres-data' 'name: PGDATA' 'type: Recreate'
 
 echo "chart-check: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -42,6 +42,11 @@ metadata:
     app: {{ .Release.Name }}-postgres
 spec:
   replicas: 1
+  {{- if .Values.postgres.storage.size }}
+  # The claim is ReadWriteOnce: the old pod goes before the new one starts.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app: {{ .Release.Name }}-postgres
@@ -76,6 +81,11 @@ spec:
                 secretKeyRef:
                   name: {{ $passwordSecret }}
                   key: password
+            {{- if .Values.postgres.storage.size }}
+            # Under the mount, whose root holds the filesystem's lost+found.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            {{- end }}
           ports:
             - containerPort: 5432
           readinessProbe:
@@ -90,6 +100,10 @@ spec:
             - name: hba
               mountPath: /etc/postgres-hba
               readOnly: true
+            {{- if .Values.postgres.storage.size }}
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            {{- end }}
       volumes:
         - name: tls
           secret:
@@ -98,6 +112,26 @@ spec:
         - name: hba
           configMap:
             name: {{ .Release.Name }}-postgres-hba
+        {{- if .Values.postgres.storage.size }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-postgres-data
+        {{- end }}
+{{- if .Values.postgres.storage.size }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-postgres-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.postgres.storage.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.postgres.storage.size }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service

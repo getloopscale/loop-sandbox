@@ -9,8 +9,11 @@ Any other driver fails the render.
 {{- $driver := required "driver is required: set driver to container or firecracker" .Values.driver -}}
 {{- if eq $driver "firecracker" -}}
 {{- $fc := .Values.firecracker -}}
-{{- if not $fc.assetsHostPath -}}
-{{- fail "firecracker.assetsHostPath is required with driver firecracker: the directory on the node that holds firecracker, jailer, vmlinux.bin and rootfs-lsb.ext4" -}}
+{{- if and (not $fc.assetsImage) (not $fc.assetsHostPath) -}}
+{{- fail "firecracker.assetsImage or firecracker.assetsHostPath is required with driver firecracker: the image, or the directory on the node, that holds firecracker, jailer, vmlinux.bin and rootfs-lsb.ext4" -}}
+{{- end -}}
+{{- if and $fc.assetsImage $fc.assetsHostPath -}}
+{{- fail "firecracker.assetsImage and firecracker.assetsHostPath are two sources of the same files: set one" -}}
 {{- end -}}
 {{- if not $fc.snapshotKey.existingSecret -}}
 {{- fail "firecracker.snapshotKey.existingSecret is required with driver firecracker: a Secret whose `key` entry is 64 hexadecimal characters (openssl rand -hex 32), which seals paused sandboxes and snapshots at rest" -}}
@@ -76,6 +79,41 @@ With an external database the whole URL comes from a Secret.
     secretKeyRef:
       name: {{ .Values.externalDatabase.existingSecret }}
       key: {{ .Values.externalDatabase.key }}
+{{- end }}
+{{- end -}}
+
+{{/*
+How the API authenticates its callers, and the key that seals the tenants' secrets.
+*/}}
+{{- define "loopsandbox.authEnv" -}}
+{{- $mode := .Values.auth.mode -}}
+{{- if not (has $mode (list "standalone" "gateway")) -}}
+{{- fail (printf "auth.mode %q is not supported by this chart: set auth.mode to standalone or gateway" $mode) -}}
+{{- end }}
+- name: LOOPSANDBOX_AUTH
+  value: {{ $mode | quote }}
+{{- if eq $mode "gateway" }}
+{{- with .Values.auth.gateway }}
+{{- if not .publicKeys.existingSecret }}
+{{- fail "auth.gateway.publicKeys.existingSecret is required with auth.mode gateway: a Secret with the Ed25519 public keys of the gateways the API trusts, separated by commas" }}
+{{- end }}
+- name: LOOPSANDBOX_GATEWAY_PUBKEYS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .publicKeys.existingSecret }}
+      key: {{ .publicKeys.key }}
+- name: LOOPSANDBOX_GATEWAY_TENANT_PLAN
+  value: {{ .tenantPlan | quote }}
+{{- end }}
+{{- end }}
+{{- with .Values.secretsKey }}
+{{- if .existingSecret }}
+- name: LOOPSANDBOX_SECRETS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .existingSecret }}
+      key: {{ .key }}
+{{- end }}
 {{- end }}
 {{- end -}}
 

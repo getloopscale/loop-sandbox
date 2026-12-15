@@ -32,6 +32,15 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if .Values.firecracker.assetsImage }}
+      initContainers:
+        - name: firecracker-assets
+          image: {{ .Values.firecracker.assetsImage | quote }}
+          command: ["sh", "-c", "cp -p /assets/* /opt/firecracker/"]
+          volumeMounts:
+            - name: firecracker-assets
+              mountPath: /opt/firecracker
+      {{- end }}
       {{- end }}
       containers:
         - name: api
@@ -41,6 +50,7 @@ spec:
             - name: LOOPSANDBOX_ADDR
               value: ":{{ .Values.api.port }}"
             {{- include "loopsandbox.databaseEnv" . | nindent 12 }}
+            {{- include "loopsandbox.authEnv" . | nindent 12 }}
             - name: LOOPSANDBOX_DRIVER
               value: {{ include "loopsandbox.driver" . | quote }}
             {{- if eq .Values.driver "container" }}
@@ -137,9 +147,13 @@ spec:
       {{- if eq .Values.driver "firecracker" }}
       volumes:
         - name: firecracker-assets
+          {{- if .Values.firecracker.assetsImage }}
+          emptyDir: {}
+          {{- else }}
           hostPath:
             path: {{ .Values.firecracker.assetsHostPath }}
             type: Directory
+          {{- end }}
         - name: firecracker-state
           persistentVolumeClaim:
             claimName: {{ include "loopsandbox.firecrackerStateClaim" . }}

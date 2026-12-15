@@ -21,18 +21,31 @@ concurrency:
 # set. The forge has no Sigstore OIDC issuer, so a build there is scanned and gets an SBOM
 # but is not signed or attested.
 #
-# The image is named after the product, loopsandbox (getloopscale/loop-runtime#388).
+# Two images carry the same tags: loopsandbox, named after the product
+# (getloopscale/loop-runtime#388), and loopsandbox-firecracker, the files the firecracker
+# driver boots microVMs from. With the repository variables ECR_REGISTRY and
+# AWS_IMAGE_PUBLISH_ROLE_ARN set, both also go to Amazon ECR, under the full commit SHA. The
+# chart goes to the registry once both images are there.
 env:
-  IMAGE: ${{ vars.FORGE_HOST || 'ghcr.io' }}/${{ github.repository_owner }}/loopsandbox
+  REGISTRY: ${{ vars.FORGE_HOST || 'ghcr.io' }}
 
 jobs:
   build-scan-sign:
+    name: ${{ matrix.image }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write # push to GHCR
-      id-token: write # cosign keyless (OIDC)
+      id-token: write # cosign keyless and the ECR publish role (OIDC)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: loopsandbox, target: "" } # the last stage
+          - { image: loopsandbox-firecracker, target: firecracker-assets }
+    env:
+      IMAGE: ${{ vars.FORGE_HOST || 'ghcr.io' }}/${{ github.repository_owner }}/${{ matrix.image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -60,6 +73,7 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -124,5 +138,54 @@ jobs:
         if: ${{ !vars.FORGE_HOST }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: image-sbom
+          name: image-sbom-${{ matrix.image }}
           path: image.sbom.cdx.json
+
+      # ECR tags are immutable, so the one tag is the full commit SHA. The copy keeps the
+      # digest that was scanned and signed above.
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        if: ${{ vars.ECR_REGISTRY }}
+        with:
+          role-to-assume: ${{ vars.AWS_IMAGE_PUBLISH_ROLE_ARN }}
+          aws-region: us-east-1
+      - uses: aws-actions/amazon-ecr-login@03f1aad4c6c7ffd436567f42f9384779290529bd # v2.1.7
+        if: ${{ vars.ECR_REGISTRY }}
+      - name: Copy the image to ECR
+        if: ${{ vars.ECR_REGISTRY }}
+        env:
+          ECR_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: docker buildx imagetools create --tag "${ECR_IMAGE}:${GITHUB_SHA}" "${IMAGE}@${DIGEST}"
+
+  chart:
+    name: Helm chart
+    needs: build-scan-sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write # push to GHCR
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # oci://<registry>/<owner>/charts/loopsandbox. A release tag publishes the chart's own
+      # version; a develop push publishes <version>-sha-<sha7>, whose image tag is sha-<sha7>.
+      - name: Package and push
+        env:
+          REGISTRY_USER: ${{ vars.FORGE_HOST && secrets.FORGE_USERNAME || github.actor }}
+          REGISTRY_TOKEN: ${{ vars.FORGE_HOST && secrets.FORGE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          chart=deployments/kubernetes/loopsandbox
+          version="$(helm show chart "$chart" | sed -n 's/^version: //p')"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "v${version}" = "$GITHUB_REF_NAME" ] || { echo "::error::tag ${GITHUB_REF_NAME} and chart version ${version} differ"; exit 1; }
+            app_version="$version"
+          else
+            app_version="sha-${GITHUB_SHA::7}"
+            version="${version}-${app_version}"
+          fi
+          printf '%s' "$REGISTRY_TOKEN" | helm registry login "$REGISTRY" --username "$REGISTRY_USER" --password-stdin
+          helm package "$chart" --version "$version" --app-version "$app_version" --destination "$RUNNER_TEMP"
+          helm push "${RUNNER_TEMP}/loopsandbox-${version}.tgz" "oci://${REGISTRY}/${GITHUB_REPOSITORY_OWNER}/charts"
