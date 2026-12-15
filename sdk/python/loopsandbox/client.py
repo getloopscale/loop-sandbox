@@ -178,6 +178,8 @@ class LoopSandbox:
         auto_pause_seconds: int = 0,
         secrets: Optional[Sequence[str]] = None,
         network: Optional[NetworkPolicy] = None,
+        cpu_count: int = 0,
+        memory_mb: int = 0,
         gpu: str = "",
         metadata: Optional[Mapping[str, str]] = None,
         env: Optional[Mapping[str, str]] = None,
@@ -197,6 +199,10 @@ class LoopSandbox:
 
         network is the sandbox's outbound rules. It needs the capability
         "network" and cannot be combined with snapshot.
+
+        cpu_count and memory_mb size the sandbox, up to the deployment's limits.
+        Zero leaves each to the runtime's default. Neither can be combined with
+        snapshot.
 
         With idempotency_key, the same key and arguments replay the first result
         instead of creating a second sandbox.
@@ -218,6 +224,10 @@ class LoopSandbox:
             body["secrets"] = list(secrets)
         if network is not None:
             body["network"] = network.to_dict()
+        if cpu_count:
+            body["cpu_count"] = cpu_count
+        if memory_mb:
+            body["memory_mb"] = memory_mb
         if metadata:
             body["metadata"] = dict(metadata)
         if env:

@@ -191,6 +191,14 @@ func (d *Driver) restore(ctx context.Context, snap *snapshot, vol *attachedVolum
 	if err := d.placeFile(v, rootfs, rootfsName, false); err != nil {
 		return fail(err)
 	}
+	// The memory file is as large as the guest memory of the VM it was taken from.
+	memInfo, err := os.Stat(snap.memPath)
+	if err != nil {
+		return fail(fmt.Errorf("read the snapshot's memory size: %w", err))
+	}
+	if err := d.setMemory(v, int((memInfo.Size()+(1<<20)-1)>>20)); err != nil {
+		return fail(err)
+	}
 	stateName, err := d.placeSnapshotInput(v, snap.statePath, snapInStateName)
 	if err != nil {
 		return fail(err)

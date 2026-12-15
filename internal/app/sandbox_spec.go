@@ -35,6 +35,10 @@ type SandboxSpec struct {
 	// Network, when set, is the sandbox's outbound rules. Nil means the default
 	// policy of the runtime.
 	Network *runtime.NetworkPolicy
+	// CPUCount and MemoryMB are the vCPUs and the MiB of memory the sandbox gets.
+	// Zero leaves each to the runtime's default.
+	CPUCount int
+	MemoryMB int
 }
 
 // CreateSandboxFromSpec provisions a sandbox as described by spec. Metadata and env
@@ -57,7 +61,11 @@ func (s *Service) CreateSandboxFromSpec(ctx context.Context, actor Actor, spec S
 	if err := s.validateSandboxSecrets(ctx, actor, spec.Secrets); err != nil {
 		return nil, err
 	}
-	attrs := sandboxAttributes{metadata: spec.Metadata, env: spec.Env, autoPause: spec.AutoPause, secrets: spec.Secrets}
+	if err := s.validateSize(spec.CPUCount, spec.MemoryMB); err != nil {
+		return nil, err
+	}
+	attrs := sandboxAttributes{metadata: spec.Metadata, env: spec.Env, autoPause: spec.AutoPause, secrets: spec.Secrets,
+		cpuCount: spec.CPUCount, memoryMB: spec.MemoryMB}
 	if spec.Network != nil {
 		if err := s.validateNetwork(*spec.Network); err != nil {
 			return nil, err
@@ -68,6 +76,10 @@ func (s *Service) CreateSandboxFromSpec(ctx context.Context, actor Actor, spec S
 			return nil, &domain.ValidationError{Field: "network", Reason: "cannot be combined with snapshot"}
 		}
 		attrs.network = *spec.Network
+	}
+	// A snapshot restores the size of the sandbox it was taken from.
+	if spec.Snapshot != "" && (spec.CPUCount != 0 || spec.MemoryMB != 0) {
+		return nil, &domain.ValidationError{Field: "snapshot", Reason: "cannot be combined with cpu_count or memory_mb"}
 	}
 	if spec.Snapshot != "" {
 		if spec.Image != "" || spec.Template != "" || spec.GPU != "" {
@@ -92,6 +104,9 @@ type sandboxAttributes struct {
 	secrets []string
 	// network is the outbound rules; the zero value is the default policy.
 	network runtime.NetworkPolicy
+	// cpuCount and memoryMB are the size; zero is the runtime's default.
+	cpuCount int
+	memoryMB int
 }
 
 // apply sets on a new sandbox the attributes that are not validated by
@@ -101,6 +116,7 @@ func (a sandboxAttributes) apply(sb *domain.Sandbox, now time.Time) {
 	sb.Secrets = append([]string(nil), a.secrets...)
 	sb.NetworkAllowOut = append([]string(nil), a.network.AllowOut...)
 	sb.NetworkDenyOut = append([]string(nil), a.network.DenyOut...)
+	sb.CPUCount, sb.MemoryMB = a.cpuCount, a.memoryMB
 }
 
 // clampTTL applies the default and the ceiling every sandbox lifetime obeys.

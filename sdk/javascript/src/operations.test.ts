@@ -930,6 +930,20 @@ describe('automatic pause', () => {
   });
 });
 
+describe('sandbox size', () => {
+  it('create sends cpu_count and memory_mb and reads them back', async () => {
+    const { fetch, calls } = scriptedFetch([
+      jsonResponse(201, { id: 'sbx_1', tenant_id: 't', state: 'running', created_at: 'x', cpu_count: 2, memory_mb: 1024 }),
+    ]);
+
+    const sandbox = await newClient(fetch).sandboxes.create({ cpuCount: 2, memoryMB: 1024 });
+
+    expect(sentJSON(calls[0]!)).toEqual({ cpu_count: 2, memory_mb: 1024 });
+    expect(sandbox.info.cpuCount).toBe(2);
+    expect(sandbox.info.memoryMB).toBe(1024);
+  });
+});
+
 describe('snapshots', () => {
   const snapshotBody = {
     id: 'snap_1',

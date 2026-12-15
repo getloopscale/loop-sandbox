@@ -38,8 +38,12 @@ type vm struct {
 	jailID string
 	// snapMounted is set while the snapshot tmpfs of a jailed VM is mounted.
 	snapMounted bool
-	udsPath     string
-	cmd         *exec.Cmd
+	// vcpus and memMiB are the VM's size. A VM restored from a snapshot has the
+	// size of the VM the snapshot was taken from.
+	vcpus   int
+	memMiB  int
+	udsPath string
+	cmd     *exec.Cmd
 	// forkMu serializes fork operations against THIS vm (a fork pauses/snapshots/resumes
 	// the live VM — concurrent forks of the same parent must not interleave). M13.
 	forkMu sync.Mutex
@@ -92,7 +96,7 @@ func (d *Driver) bootConfig(v *vm) string {
 "drives":[%s],
 "vsock":{"guest_cid":%d,"uds_path":%q},
 "machine-config":{"vcpu_count":%d,"mem_size_mib":%d}%s
-}`, kernelName, args, drives, guestCID, udsName, d.cfg.VCPUs, d.cfg.MemMiB, nets)
+}`, kernelName, args, drives, guestCID, udsName, v.vcpus, v.memMiB, nets)
 }
 
 // bootArgs is the kernel command line. The lsb-agent is PID 1 (init); the console

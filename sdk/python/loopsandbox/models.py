@@ -111,6 +111,8 @@ class SandboxInfo:
     auto_pause_seconds: int = 0  # 0 when the sandbox does not pause itself
     secrets: list[str] = field(default_factory=list)  # names only
     network: Optional[NetworkPolicy] = None  # None when the sandbox has the default policy
+    cpu_count: int = 0  # 0 when the sandbox took the runtime's default
+    memory_mb: int = 0  # 0 when the sandbox took the runtime's default
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "SandboxInfo":
@@ -127,6 +129,8 @@ class SandboxInfo:
             auto_pause_seconds=d.get("auto_pause_seconds", 0),
             secrets=list(d.get("secrets") or []),
             network=NetworkPolicy.from_dict(d["network"]) if d.get("network") else None,
+            cpu_count=d.get("cpu_count", 0),
+            memory_mb=d.get("memory_mb", 0),
         )
 
 

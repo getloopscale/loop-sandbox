@@ -288,21 +288,63 @@ func (d *Driver) Create(ctx context.Context, req runtime.CreateRequest) (*runtim
 // provision returns a ready VM: a warm one when the pool has it and the request
 // does not need its own rootfs, otherwise a cold boot.
 func (d *Driver) provision(ctx context.Context, req runtime.CreateRequest) (*vm, error) {
-	if req.RootfsImage == "" && d.pool != nil {
+	size, err := d.sizeOf(req)
+	if err != nil {
+		return nil, err
+	}
+	// The warm pool holds VMs of the configured size only.
+	if req.RootfsImage == "" && d.pool != nil && size == d.defaultSize() {
 		if v, ok := d.pool.get(); ok {
 			return v, nil
 		}
 	}
-	return d.coldBoot(ctx, req.SandboxID, req.RootfsImage)
+	return d.coldBoot(ctx, req.SandboxID, req.RootfsImage, size)
 }
 
-// coldBoot boots a fresh microVM and waits for the agent to become ready.
-func (d *Driver) coldBoot(ctx context.Context, id runtime.SandboxID, rootfsImage string) (*vm, error) {
+// vmSize is the vCPUs and memory of a VM.
+type vmSize struct{ vcpus, memMiB int }
+
+// Bounds of a VM's size. Firecracker runs at most 32 vCPUs, and a guest below
+// 128 MiB does not leave room for the agent and a workload.
+const (
+	maxVCPUs  = 32
+	minMemMiB = 128
+)
+
+func (d *Driver) defaultSize() vmSize { return vmSize{d.cfg.VCPUs, d.cfg.MemMiB} }
+
+// sizeOf is the VM size req asks for: whole vCPUs and whole MiB, the configured
+// size where req leaves one unset.
+func (d *Driver) sizeOf(req runtime.CreateRequest) (vmSize, error) {
+	size := d.defaultSize()
+	if req.CPUNanos != 0 {
+		if req.CPUNanos < 0 || req.CPUNanos%1_000_000_000 != 0 || req.CPUNanos/1_000_000_000 > maxVCPUs {
+			return vmSize{}, fmt.Errorf("%w: a microVM has a whole number of vCPUs from 1 to %d", runtime.ErrInvalidRequest, maxVCPUs)
+		}
+		size.vcpus = int(req.CPUNanos / 1_000_000_000)
+	}
+	if req.MemoryBytes != 0 {
+		if req.MemoryBytes%(1<<20) != 0 || req.MemoryBytes < minMemMiB<<20 {
+			return vmSize{}, fmt.Errorf("%w: a microVM has a whole number of MiB of memory, %d or more", runtime.ErrInvalidRequest, minMemMiB)
+		}
+		size.memMiB = int(req.MemoryBytes >> 20)
+	}
+	return size, nil
+}
+
+// coldBoot boots a fresh microVM of the given size and waits for the agent to
+// become ready.
+func (d *Driver) coldBoot(ctx context.Context, id runtime.SandboxID, rootfsImage string, size vmSize) (*vm, error) {
 	v, err := d.newVM("vm")
 	if err != nil {
 		return nil, err
 	}
 	v.id = id
+	v.vcpus = size.vcpus
+	if err := d.setMemory(v, size.memMiB); err != nil {
+		_ = d.killVM(v)
+		return nil, err
+	}
 	// M17: boot from a template's built rootfs (read-only, like the default) when provided.
 	if rootfsImage != "" {
 		v.rootfsOverride = rootfsImage

@@ -23,7 +23,7 @@ func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 // sandboxColumns is the column list every sandbox read selects, in scanSandbox order.
 const sandboxColumns = `id, tenant_id, cell_id, image, gpu, state, created_at, updated_at, expires_at, metadata, env,
-	auto_pause_seconds, last_active_at, auto_paused, secrets, network_allow_out, network_deny_out`
+	auto_pause_seconds, last_active_at, auto_paused, secrets, network_allow_out, network_deny_out, cpu_count, memory_mb`
 
 // rowScanner is the part of pgx.Row and pgx.Rows that scanSandbox needs.
 type rowScanner interface {
@@ -39,7 +39,8 @@ func scanSandbox(row rowScanner) (*domain.Sandbox, error) {
 	)
 	if err := row.Scan(&sb.ID, &sb.TenantID, &sb.CellID, &sb.Image, &sb.GPU, &state,
 		&sb.CreatedAt, &sb.UpdatedAt, &sb.ExpiresAt, &sb.Metadata, &sb.Env,
-		&autoPause, &lastActiveAt, &sb.AutoPaused, &sb.Secrets, &sb.NetworkAllowOut, &sb.NetworkDenyOut); err != nil {
+		&autoPause, &lastActiveAt, &sb.AutoPaused, &sb.Secrets, &sb.NetworkAllowOut, &sb.NetworkDenyOut,
+		&sb.CPUCount, &sb.MemoryMB); err != nil {
 		return nil, err
 	}
 	sb.State = domain.State(state)
@@ -110,8 +111,8 @@ func (s *Store) Save(ctx context.Context, sb *domain.Sandbox) error {
 	// once at creation, so state-transition upserts match the same key.
 	const q = `
 		INSERT INTO sandboxes (id, tenant_id, cell_id, image, gpu, state, created_at, updated_at, expires_at, metadata, env,
-			auto_pause_seconds, last_active_at, auto_paused, secrets, network_allow_out, network_deny_out)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			auto_pause_seconds, last_active_at, auto_paused, secrets, network_allow_out, network_deny_out, cpu_count, memory_mb)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		ON CONFLICT (cell_id, tenant_id, id) DO UPDATE
 		SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at, expires_at = EXCLUDED.expires_at,
 			auto_paused = EXCLUDED.auto_paused,
@@ -123,7 +124,7 @@ func (s *Store) Save(ctx context.Context, sb *domain.Sandbox) error {
 	_, err := s.pool.Exec(ctx, q, sb.ID, sb.TenantID, cell, sb.Image, sb.GPU, string(sb.State),
 		sb.CreatedAt, sb.UpdatedAt, sb.ExpiresAt, jsonObject(sb.Metadata), jsonObject(sb.Env),
 		int64(sb.AutoPauseAfter/time.Second), lastActiveAt, sb.AutoPaused, jsonArray(sb.Secrets),
-		jsonArray(sb.NetworkAllowOut), jsonArray(sb.NetworkDenyOut))
+		jsonArray(sb.NetworkAllowOut), jsonArray(sb.NetworkDenyOut), sb.CPUCount, sb.MemoryMB)
 	if err != nil {
 		return fmt.Errorf("save sandbox: %w", err)
 	}

@@ -53,10 +53,14 @@ type Sandbox struct {
 	// empty means the default policy of the runtime.
 	NetworkAllowOut []string
 	NetworkDenyOut  []string
-	State           State
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	ExpiresAt       time.Time
+	// CPUCount and MemoryMB are the vCPUs and MiB of memory the sandbox asked
+	// for. Zero means the runtime's default. Set at creation.
+	CPUCount  int
+	MemoryMB  int
+	State     State
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	ExpiresAt time.Time
 	// AutoPauseAfter, when positive, is how long the sandbox may go without a
 	// request that uses it before the idle loop pauses it. Set at creation.
 	AutoPauseAfter time.Duration

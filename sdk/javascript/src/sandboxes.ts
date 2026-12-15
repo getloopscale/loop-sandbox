@@ -31,6 +31,8 @@ interface WireSandbox {
   metadata?: Record<string, string>;
   env?: Record<string, string>;
   network?: WireNetwork;
+  cpu_count?: number;
+  memory_mb?: number;
 }
 
 interface WireNetwork {
@@ -68,6 +70,8 @@ function mapInfo(w: WireSandbox): SandboxInfo {
   if (w.metadata) info.metadata = w.metadata;
   if (w.env) info.env = w.env;
   if (w.network) info.network = fromWireNetwork(w.network);
+  if (w.cpu_count) info.cpuCount = w.cpu_count;
+  if (w.memory_mb) info.memoryMB = w.memory_mb;
   return info;
 }
 
@@ -207,6 +211,8 @@ export class Sandboxes {
       auto_pause_seconds: opts.autoPauseSeconds,
       secrets: opts.secrets,
       network: opts.network ? toWireNetwork(opts.network) : undefined,
+      cpu_count: opts.cpuCount,
+      memory_mb: opts.memoryMB,
       metadata: opts.metadata,
       env: opts.env,
     });

@@ -106,17 +106,21 @@ type Service struct {
 	quota  QuotaEnforcer // optional (nil-safe): plan cap enforcement
 	// liveLimit caps the live sandboxes of one tenant; zero means no cap.
 	liveLimit int
-	plans     PlanResolver         // optional (nil-safe): tenant → plan lookup
-	router    CellRouter           // optional (nil-safe): tenant → cell routing (M11)
-	files     ArtifactStore        // optional (nil-safe): pre-signed artifact URLs (M11)
-	vols      domain.VolumeStore   // optional (nil-safe): durable volumes (M16)
-	snaps     domain.SnapshotStore // optional (nil-safe): named snapshots
-	secrets   domain.SecretStore   // optional (nil-safe): tenant secrets
-	secretBox *secretbox.Box       // encrypts the secrets; nil when secrets is
-	tmpls     domain.TemplateStore // optional (nil-safe): template registry (M17)
-	scan      TemplateScanner      // optional (nil-safe): template vuln scan gate (M17)
-	hooks     WebhookSink          // optional (nil-safe): lifecycle webhooks (M20)
-	browsers  browserSessions      // per-sandbox computer-use browser sessions (M18)
+	// maxCPUCount and maxMemoryMB cap the size one sandbox may ask for; zero
+	// means the default ceiling (see size.go).
+	maxCPUCount int
+	maxMemoryMB int
+	plans       PlanResolver         // optional (nil-safe): tenant → plan lookup
+	router      CellRouter           // optional (nil-safe): tenant → cell routing (M11)
+	files       ArtifactStore        // optional (nil-safe): pre-signed artifact URLs (M11)
+	vols        domain.VolumeStore   // optional (nil-safe): durable volumes (M16)
+	snaps       domain.SnapshotStore // optional (nil-safe): named snapshots
+	secrets     domain.SecretStore   // optional (nil-safe): tenant secrets
+	secretBox   *secretbox.Box       // encrypts the secrets; nil when secrets is
+	tmpls       domain.TemplateStore // optional (nil-safe): template registry (M17)
+	scan        TemplateScanner      // optional (nil-safe): template vuln scan gate (M17)
+	hooks       WebhookSink          // optional (nil-safe): lifecycle webhooks (M20)
+	browsers    browserSessions      // per-sandbox computer-use browser sessions (M18)
 	// locks serializes mutating lifecycle ops that read-modify-write shared state on the same
 	// key (a sandbox id, or a tenant:volume-name). The domain state machine validates on a
 	// COPY, so without this two concurrent pause/resume/destroy (or same-name volume creates)
@@ -474,7 +478,7 @@ func (s *Service) createSandbox(ctx context.Context, actor Actor, image, rootfsI
 	releaseSlot = func() {}
 	createStart := s.clock.Now()
 	rctx, rend := tracing.Child(ctx, "runtime.create")
-	_, err = s.driver.Create(rctx, runtime.CreateRequest{
+	createReq := runtime.CreateRequest{
 		SandboxID:   runtime.SandboxID(sb.ID),
 		TenantID:    actor.TenantID,
 		Image:       image,
@@ -482,7 +486,9 @@ func (s *Service) createSandbox(ctx context.Context, actor Actor, image, rootfsI
 		GPU:         gpu,
 		AllowOut:    attrs.network.AllowOut,
 		DenyOut:     attrs.network.DenyOut,
-	})
+	}
+	sizeRequest(&createReq, attrs.cpuCount, attrs.memoryMB)
+	_, err = s.driver.Create(rctx, createReq)
 	rend()
 	if err != nil {
 		if delErr := s.repo.Delete(ctx, actor.TenantID, sb.ID); delErr != nil {

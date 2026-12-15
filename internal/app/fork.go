@@ -94,6 +94,8 @@ func (s *Service) forkOnce(ctx context.Context, actor Actor, fd runtime.ForkDriv
 	// A driver with a network gives the fork its parent's rules.
 	fork.NetworkAllowOut = append([]string(nil), parent.NetworkAllowOut...)
 	fork.NetworkDenyOut = append([]string(nil), parent.NetworkDenyOut...)
+	// A fork is a copy of the parent's VM, so it has the parent's size.
+	fork.CPUCount, fork.MemoryMB = parent.CPUCount, parent.MemoryMB
 	if s.router != nil {
 		fork.CellID = s.router.CellFor(actor.TenantID)
 	}

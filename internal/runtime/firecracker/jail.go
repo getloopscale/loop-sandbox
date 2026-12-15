@@ -141,6 +141,7 @@ func (d *Driver) newVM(prefix string) (*vm, error) {
 	}
 	v.udsPath = filepath.Join(v.dir, udsName)
 	v.slotPath = filepath.Join(v.dir, slotFileName)
+	v.vcpus, v.memMiB = d.cfg.VCPUs, d.cfg.MemMiB
 	fail := func(err error) (*vm, error) {
 		d.stopVM(v)
 		return nil, err
@@ -153,7 +154,7 @@ func (d *Driver) newVM(prefix string) (*vm, error) {
 		if err := os.Mkdir(snapDir, 0o700); err != nil {
 			return fail(err)
 		}
-		if err := mountSnapTmpfs(snapDir, v.uid, snapTmpfsMiB(d.cfg.MemMiB)); err != nil {
+		if err := mountSnapTmpfs(snapDir, v.uid, snapTmpfsMiB(v.memMiB)); err != nil {
 			return fail(err)
 		}
 		v.snapMounted = true
@@ -323,6 +324,18 @@ func takeSnapshotFiles(statePath, memPath string) (*memSnapshot, error) {
 // so a snapshot it takes later needs room for a second copy. The size is a limit:
 // the tmpfs uses only the RAM its files fill.
 func snapTmpfsMiB(memMiB int) int { return 2*memMiB + snapTmpSlackMiB }
+
+// setMemory sets the guest memory of v, before it boots or loads a snapshot. The
+// snapshot tmpfs of a jailed VM grows with it, so a snapshot of the whole memory fits.
+func (d *Driver) setMemory(v *vm, memMiB int) error {
+	if v.snapMounted && memMiB != v.memMiB {
+		if err := resizeSnapTmpfs(filepath.Join(v.dir, snapTmpDir), v.uid, snapTmpfsMiB(memMiB)); err != nil {
+			return err
+		}
+	}
+	v.memMiB = memMiB
+	return nil
+}
 
 // placeSnapshotInput makes a snapshot file the VM loads visible in its home and
 // returns the name to load it by. A file of this process's memory (a fork, a
