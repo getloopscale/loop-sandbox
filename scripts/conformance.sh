@@ -31,7 +31,7 @@ if [ "$DRIVER" = "firecracker" ]; then
   # With LOOPSANDBOX_FC_JAILER set, every VM runs under the jailer, which needs the
   # API to run as root: the script starts it with sudo.
   if [ -n "${LOOPSANDBOX_FC_JAILER:-}" ]; then
-    AS_ROOT="sudo --preserve-env"
+    AS_ROOT="sudo"
   fi
 fi
 AS_ROOT="${AS_ROOT:-}"
@@ -85,11 +85,17 @@ fi
 echo "==> [3/5] start API (driver=${DRIVER}) on ${BASE_URL}"
 # The API runs the worker loops itself, so the TTL case needs no second process, and a
 # short interval keeps that case fast.
-LOOPSANDBOX_URL_SIGNING_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
-  LOOPSANDBOX_SECRETS_KEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
-  LOOPSANDBOX_ADDR="127.0.0.1:${API_PORT}" LOOPSANDBOX_DRIVER="$DRIVER" \
-  LOOPSANDBOX_EMBEDDED_WORKER=true LOOPSANDBOX_RECONCILE_INTERVAL=1s \
-  $AS_ROOT "$BIN/api" >"$API_LOG" 2>&1 &
+# sudo resets the environment, so the API gets its variables on the command line of env.
+API_ENV=()
+while IFS= read -r var; do API_ENV+=("$var"); done < <(env | grep -E '^(PATH|DATABASE_URL|LOOPSANDBOX_[A-Z0-9_]*)=')
+API_ENV+=(
+  "LOOPSANDBOX_URL_SIGNING_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  "LOOPSANDBOX_SECRETS_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  "LOOPSANDBOX_ADDR=127.0.0.1:${API_PORT}" "LOOPSANDBOX_DRIVER=$DRIVER"
+  LOOPSANDBOX_EMBEDDED_WORKER=true LOOPSANDBOX_RECONCILE_INTERVAL=1s
+)
+# shellcheck disable=SC2086 # AS_ROOT is empty or a command
+$AS_ROOT env "${API_ENV[@]}" "$BIN/api" >"$API_LOG" 2>&1 &
 API_PID=$!
 ready=""
 for _ in $(seq 1 60); do
