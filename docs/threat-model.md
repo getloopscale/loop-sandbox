@@ -80,7 +80,7 @@ path, one operation and an expiry of at most one hour. Each API key has a reques
 | Read `/etc/passwd` of the sandbox image, or any path outside `/workspace`, through the file API | Paths are validated in the API and resolved again inside the sandbox, where a symlink that leaves `/workspace` is refused | Conformance, `escape`, `files` and `file_ops` |
 | Gain root or a capability in a `container` sandbox | Non-root user, empty capability sets, `no-new-privileges` | Conformance, `escape` |
 | Mount a filesystem or change a kernel setting from a `container` sandbox | No `CAP_SYS_ADMIN`, read-only `/proc/sys` and `/sys` | Conformance, `escape` |
-| Use up host memory or the process table | cgroup limits; the workspace and `/tmp` are size-bounded tmpfs | Conformance, `escape` |
+| Use up host memory or the process table | cgroup limits; the workspace and `/tmp` are size-bounded tmpfs. A `firecracker` sandbox runs out of its own guest memory and processes: its VMM holds at most the guest memory and a few MiB, and its vCPUs are its only CPU | Conformance, `escape`; the `firecracker` driver test with a memory hog and a fork bomb |
 | Use another tenant's sandbox, volume, API key or watch | Tenant scoping in the service layer | Conformance, cross-tenant cases in every group |
 | Forge or alter a signed file URL, or use it for the other operation | HMAC check before any field of the token is read | Conformance, `signed_urls` |
 | Flood the API with one key | Token bucket per key, 429 with `Retry-After` | API tests |
