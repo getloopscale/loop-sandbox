@@ -337,7 +337,10 @@ Dependencies are vendored in `vendor/`. The build also works without that direct
   They are not production deployments.
 - `deployments/kubernetes/loopsandbox` is a Helm chart for the API, the worker, PostgreSQL and NATS.
   It runs the `container` driver only and refuses `driver: firecracker`, which needs `/dev/kvm`
-  and the Firecracker assets on the node.
+  and the Firecracker assets on the node. It ships no database password: set `postgres.password`
+  or `postgres.existingSecret`, or turn the bundled PostgreSQL off and name the Secret that holds
+  your own connection string in `externalDatabase.existingSecret`. The bundled PostgreSQL accepts
+  network connections over TLS only.
 - `deployments/terraform/eks-metal` is a Terraform reference for an EKS node group on bare metal.
   It has been checked with `terraform validate` and has not been applied to a real account.
 

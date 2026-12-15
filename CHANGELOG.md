@@ -8,6 +8,10 @@ All notable changes to this project are recorded in this file. The format follow
 
 ### Security
 
+
+### Security
+
+- **BREAKING:** The Helm chart no longer ships the PostgreSQL password `postgres`. The render fails unless you set `postgres.password` or name a Secret in `postgres.existingSecret`, and it refuses `postgres` as the password. The API and the worker read the password from a Secret instead of a connection string in the pod spec, and reach the bundled PostgreSQL over TLS (`sslmode=require`); the server refuses network connections without TLS. With `postgres.enabled=false`, `externalDatabase.existingSecret` names the Secret that holds the connection string of your own database. (#85)
 - The `firecracker` driver no longer writes guest memory to disk in clear text. A pause, a named snapshot and a fork held every secret a running process had in its environment in a plain `mem_file` under the state directory. Pause and snapshot files are now sealed with AES-256-GCM under a data key per file, wrapped by `LOOPSANDBOX_FC_SNAPSHOT_KEY`, and a fork copies the memory through RAM only. Without the key the driver uses a random one per process, and named snapshots cannot be restored after a restart. Snapshots taken before this change are refused with an error that asks to take them again. (#82)
 
 ## [0.5.0] - 2026-12-14
