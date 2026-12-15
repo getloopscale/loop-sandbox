@@ -16,7 +16,7 @@ import (
 var _ runtime.PauseDriver = (*Driver)(nil)
 
 // Pause snapshots the running sandbox to durable per-sandbox storage and stops its compute.
-func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
+func (d *Driver) Pause(ctx context.Context, id runtime.SandboxID) error {
 	v, err := d.lookup(id)
 	if err != nil {
 		return err
@@ -48,6 +48,9 @@ func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
 	if snapErr == nil {
 		snapErr = writeSnapshotRootfs(pausedDir, d.rootfsHost(v))
 	}
+	if snapErr == nil {
+		snapErr = d.pushSnapshot(ctx, pausedDir, pauseRemotePrefix(string(id)))
+	}
 	if snapErr != nil {
 		// Snapshot failed — resume the VM so the sandbox is not left frozen, then report.
 		_ = api.do("PATCH", "/vm", map[string]any{"state": "Resumed"})
@@ -55,6 +58,10 @@ func (d *Driver) Pause(_ context.Context, id runtime.SandboxID) error {
 		return fmt.Errorf("pause: snapshot: %w", snapErr)
 	}
 
+	// With a remote store the snapshot lives there, and the node keeps no copy.
+	if d.cfg.RemoteStore != nil {
+		_ = os.RemoveAll(pausedDir)
+	}
 	// The memory is now sealed on disk, so the VM process can go and release its CPU and RAM.
 	d.mu.Lock()
 	delete(d.vms, id)
@@ -83,6 +90,9 @@ func (d *Driver) Resume(ctx context.Context, id runtime.SandboxID) error {
 	if !ok {
 		return runtime.ErrSandboxNotFound
 	}
+	if err := d.pullSnapshot(ctx, pausedDir, pauseRemotePrefix(string(id))); err != nil {
+		return fmt.Errorf("resume: %w", err)
+	}
 	mem, err := d.openFrom(pausedDir, pauseBinding(string(id)))
 	if err != nil {
 		return fmt.Errorf("resume: %w", err)
@@ -97,6 +107,8 @@ func (d *Driver) Resume(ctx context.Context, id runtime.SandboxID) error {
 		return fmt.Errorf("resume: restore VM: %w", err)
 	}
 	_ = os.RemoveAll(pausedDir)
+	// The sandbox runs again, so its pause snapshot is of no further use.
+	_ = d.dropRemoteSnapshot(ctx, pauseRemotePrefix(string(id)))
 
 	d.mu.Lock()
 	policy, hadPolicy := d.pausedPolicy[id]

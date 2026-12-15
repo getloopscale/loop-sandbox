@@ -28,7 +28,7 @@ func (d *Driver) namedSnapshotDir(snapshotID string) string {
 
 // CreateSnapshot pauses the sandbox for as long as the snapshot takes to write,
 // then resumes it.
-func (d *Driver) CreateSnapshot(_ context.Context, id runtime.SandboxID, snapshotID string) (int64, error) {
+func (d *Driver) CreateSnapshot(ctx context.Context, id runtime.SandboxID, snapshotID string) (int64, error) {
 	v, err := d.lookup(id)
 	if err != nil {
 		return 0, err
@@ -75,6 +75,11 @@ func (d *Driver) CreateSnapshot(_ context.Context, id runtime.SandboxID, snapsho
 		_ = os.RemoveAll(tmp)
 		return 0, fmt.Errorf("snapshot %s: %w", snapshotID, err)
 	}
+	if err := d.pushSnapshot(ctx, tmp, snapshotRemotePrefix(snapshotID)); err != nil {
+		_ = os.RemoveAll(tmp)
+		_ = d.dropRemoteSnapshot(ctx, snapshotRemotePrefix(snapshotID))
+		return 0, fmt.Errorf("store snapshot %s: %w", snapshotID, err)
+	}
 	if err := os.Rename(tmp, dir); err != nil {
 		_ = os.RemoveAll(tmp)
 		return 0, fmt.Errorf("store snapshot %s: %w", snapshotID, err)
@@ -85,6 +90,13 @@ func (d *Driver) CreateSnapshot(_ context.Context, id runtime.SandboxID, snapsho
 // RestoreSnapshot starts a new VM from the snapshot.
 func (d *Driver) RestoreSnapshot(ctx context.Context, snapshotID string, newID runtime.SandboxID) (*runtime.Sandbox, error) {
 	dir := d.namedSnapshotDir(snapshotID)
+	// The node keeps a copy, but a new node, or one that lost its disk, fetches it.
+	if err := d.pullSnapshot(ctx, dir, snapshotRemotePrefix(snapshotID)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", runtime.ErrSnapshotNotFound, snapshotID)
+		}
+		return nil, fmt.Errorf("restore snapshot %s: %w", snapshotID, err)
+	}
 	mem, err := d.openFrom(dir, snapshotBinding(snapshotID))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: %s", runtime.ErrSnapshotNotFound, snapshotID)
@@ -104,8 +116,11 @@ func (d *Driver) RestoreSnapshot(ctx context.Context, snapshotID string, newID r
 }
 
 // DeleteSnapshot removes the files of the snapshot.
-func (d *Driver) DeleteSnapshot(_ context.Context, snapshotID string) error {
+func (d *Driver) DeleteSnapshot(ctx context.Context, snapshotID string) error {
 	if err := os.RemoveAll(d.namedSnapshotDir(snapshotID)); err != nil {
+		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
+	}
+	if err := d.dropRemoteSnapshot(ctx, snapshotRemotePrefix(snapshotID)); err != nil {
 		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
 	}
 	return nil

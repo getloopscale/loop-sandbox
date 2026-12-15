@@ -20,6 +20,9 @@ spec:
       labels:
         app: {{ .Release.Name }}-api
     spec:
+      {{- with (include "loopsandbox.serviceAccountName" .) }}
+      serviceAccountName: {{ . }}
+      {{- end }}
       {{- if eq .Values.driver "firecracker" }}
       nodeSelector:
         {{- range $k, $v := .Values.firecracker.nodeSelector }}
@@ -59,6 +62,18 @@ spec:
               value: {{ .Values.firecracker.network | quote }}
             - name: LOOPSANDBOX_FC_WARMPOOL
               value: {{ .Values.firecracker.warmPool | quote }}
+            {{- with .Values.firecracker.snapshotStore }}
+            {{- if .bucket }}
+            - name: LOOPSANDBOX_FC_SNAPSHOT_BUCKET
+              value: {{ .bucket | quote }}
+            - name: LOOPSANDBOX_FC_SNAPSHOT_PREFIX
+              value: {{ .prefix | quote }}
+            {{- if .region }}
+            - name: AWS_REGION
+              value: {{ .region | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: LOOPSANDBOX_FC_SNAPSHOT_KEY
               valueFrom:
                 secretKeyRef:

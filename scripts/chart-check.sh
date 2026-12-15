@@ -157,5 +157,18 @@ else
   ko "driver=firecracker: the chart renders the state PersistentVolumeClaim"
 fi
 
+# The snapshot bucket, reached with the pod's role through an IRSA service account.
+out="$(helm template x "$CHART" "${FC[@]}" --set firecracker.snapshotStore.bucket=lsb-snapshots \
+  --set firecracker.snapshotStore.region=us-east-1 --set serviceAccount.create=true \
+  --set serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::111111111111:role/lsb 2>&1)" ||
+  { ko "driver=firecracker with a snapshot bucket renders"; echo "$out"; }
+if grep -q 'name: LOOPSANDBOX_FC_SNAPSHOT_BUCKET' <<<"$out" && grep -q 'value: "lsb-snapshots"' <<<"$out" &&
+  grep -q 'serviceAccountName: x-api' <<<"$out" && grep -q 'eks.amazonaws.com/role-arn: arn:aws:iam::111111111111:role/lsb' <<<"$out" &&
+  ! grep -qiE 'ACCESS_KEY|SECRET_KEY' <<<"$out"; then
+  ok "driver=firecracker: the snapshot bucket is reached with the service account's role and no access key"
+else
+  ko "driver=firecracker: the snapshot bucket is reached with the service account's role and no access key"
+fi
+
 echo "chart-check: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

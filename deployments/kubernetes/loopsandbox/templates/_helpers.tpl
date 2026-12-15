@@ -78,3 +78,15 @@ With an external database the whole URL comes from a Secret.
       key: {{ .Values.externalDatabase.key }}
 {{- end }}
 {{- end -}}
+
+{{/*
+The service account of the API pod: the one the chart creates, the one named in
+serviceAccount.name, or none, which leaves the namespace default.
+*/}}
+{{- define "loopsandbox.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (printf "%s-api" .Release.Name) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}

@@ -45,6 +45,10 @@ type Config struct {
 	// rest. Nil means a random key for this process: what it seals cannot be opened
 	// after a restart.
 	SnapshotKey sealedfile.KeyWrapper
+	// RemoteStore, when set, also keeps the sealed files of paused sandboxes and
+	// named snapshots off the node. A paused sandbox then holds no files on the
+	// node, and a snapshot the node lost is fetched back on restore.
+	RemoteStore RemoteStore
 	// JailerBin, when set, runs every VM under the Firecracker jailer: chrooted to
 	// its own home, as a uid of its own from [JailerUIDBase, JailerUIDBase +
 	// JailerUIDCount). The jailer needs this process to run as root.
@@ -239,6 +243,14 @@ func NewFromEnv() (*Driver, error) {
 		}
 		*e.dst = n
 	}
+	if bucket := os.Getenv("LOOPSANDBOX_FC_SNAPSHOT_BUCKET"); bucket != "" {
+		store, err := NewS3Store(context.Background(), bucket,
+			os.Getenv("LOOPSANDBOX_FC_SNAPSHOT_PREFIX"), os.Getenv("LOOPSANDBOX_FC_SNAPSHOT_ENDPOINT"))
+		if err != nil {
+			return nil, err
+		}
+		cfg.RemoteStore = store
+	}
 	if raw := os.Getenv("LOOPSANDBOX_FC_SNAPSHOT_KEY"); raw != "" {
 		key, err := hex.DecodeString(raw)
 		if err != nil || len(key) != secretbox.KeySize {
@@ -381,7 +393,7 @@ func (d *Driver) Inspect(_ context.Context, id runtime.SandboxID) (*runtime.Sand
 }
 
 // Destroy tears the microVM down. Idempotent.
-func (d *Driver) Destroy(_ context.Context, id runtime.SandboxID) error {
+func (d *Driver) Destroy(ctx context.Context, id runtime.SandboxID) error {
 	d.mu.Lock()
 	v, ok := d.vms[id]
 	delete(d.vms, id)
@@ -392,6 +404,9 @@ func (d *Driver) Destroy(_ context.Context, id runtime.SandboxID) error {
 	d.mu.Unlock()
 	if paused { // a paused sandbox has no live VM — just reap its durable snapshot (M16)
 		_ = os.RemoveAll(pausedDir)
+		if err := d.dropRemoteSnapshot(ctx, pauseRemotePrefix(string(id))); err != nil {
+			return fmt.Errorf("destroy paused sandbox %s: %w", id, err)
+		}
 	}
 	if !ok {
 		return nil

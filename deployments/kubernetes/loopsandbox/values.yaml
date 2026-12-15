@@ -16,6 +16,14 @@ api:
   replicas: 1
   port: 8080
 
+# The service account of the API pod. On EKS, the role it takes (IRSA annotation
+# eks.amazonaws.com/role-arn, or an EKS Pod Identity association) is how the API reaches
+# AWS, such as the firecracker snapshot bucket.
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+
 # The firecracker driver. Its API holds the microVMs, runs the worker loops itself and
 # keeps its state on one volume, so it runs as a single replica on a node of a dedicated
 # node group with KVM (on EKS, m8i or c8i instances with nested virtualization). The
@@ -47,6 +55,13 @@ firecracker:
     existingClaim: ""
     size: 100Gi
     storageClassName: ""
+  # An S3 bucket for paused sandboxes and named snapshots, so they outlive the node's
+  # volume. The API reaches it with the pod's IAM role: on EKS, give serviceAccount an
+  # IRSA role annotation, or bind an EKS Pod Identity association to it. No access key.
+  snapshotStore:
+    bucket: ""
+    prefix: ""
+    region: ""
   # Where the node's /dev/kvm comes from: hostPath mounts the device file; a resource
   # name (devices.kubevirt.io/kvm, for example) asks a KVM device plugin for it instead.
   kvmResource: ""
