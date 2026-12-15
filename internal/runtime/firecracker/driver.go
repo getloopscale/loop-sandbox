@@ -7,8 +7,12 @@ package firecracker
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +21,8 @@ import (
 
 	"github.com/getloopscale/loop-sandbox/internal/agentproto"
 	"github.com/getloopscale/loop-sandbox/internal/runtime"
+	"github.com/getloopscale/loop-sandbox/internal/sealedfile"
+	"github.com/getloopscale/loop-sandbox/internal/secretbox"
 )
 
 // maxExecOutput caps captured output host-side (the agent also caps in-guest).
@@ -33,6 +39,10 @@ type Config struct {
 	BootReadyTimeout time.Duration // max wait for the agent to answer (default 10s)
 	MaxExecTimeout   time.Duration // hard ceiling for an exec round-trip (default 5m)
 	FileOpTimeout    time.Duration // deadline for a file op round-trip (default 60s)
+	// SnapshotKey seals the guest memory of paused sandboxes and named snapshots at
+	// rest. Nil means a random key for this process: what it seals cannot be opened
+	// after a restart.
+	SnapshotKey sealedfile.KeyWrapper
 }
 
 func (c *Config) applyDefaults() {
@@ -71,6 +81,8 @@ type Driver struct {
 	// pausedVol holds the volume a sandbox had attached when it was paused, so Resume
 	// puts it back.
 	pausedVol map[runtime.SandboxID]*attachedVolume
+	// snapshotKey seals snapshot and pause files (see sealed.go).
+	snapshotKey sealedfile.KeyWrapper
 }
 
 // maxUnixSocketPath is the longest path a unix socket address can hold on Linux
@@ -109,9 +121,22 @@ func New(cfg Config) (*Driver, error) {
 		return nil, fmt.Errorf("firecracker: state dir %q is too long: a VM socket path would be %d bytes, over the %d byte limit of a unix socket",
 			cfg.StateDir, len(longest), maxUnixSocketPath)
 	}
+	snapshotKey := cfg.SnapshotKey
+	if snapshotKey == nil {
+		key := make([]byte, secretbox.KeySize)
+		if _, err := rand.Read(key); err != nil {
+			return nil, fmt.Errorf("firecracker: read a snapshot key: %w", err)
+		}
+		box, err := secretbox.New(key)
+		if err != nil {
+			return nil, fmt.Errorf("firecracker: %w", err)
+		}
+		snapshotKey = box
+	}
 	d := &Driver{
 		cfg: cfg, vms: make(map[runtime.SandboxID]*vm),
 		paused: make(map[runtime.SandboxID]string), pausedVol: make(map[runtime.SandboxID]*attachedVolume),
+		snapshotKey: snapshotKey,
 	}
 	if err := createSlotFile(d.snapshotSlotPath()); err != nil {
 		return nil, err
@@ -120,13 +145,30 @@ func New(cfg Config) (*Driver, error) {
 }
 
 // NewFromEnv builds a driver from LOOPSANDBOX_FC_* environment variables.
+// LOOPSANDBOX_FC_SNAPSHOT_KEY, 64 hexadecimal characters, is the key that seals
+// snapshots and paused sandboxes at rest. Without it the driver uses a random key,
+// and named snapshots cannot be restored after the process restarts.
 func NewFromEnv() (*Driver, error) {
-	return New(Config{
+	cfg := Config{
 		FirecrackerBin: os.Getenv("LOOPSANDBOX_FC_BIN"),
 		KernelPath:     os.Getenv("LOOPSANDBOX_FC_KERNEL"),
 		RootfsPath:     os.Getenv("LOOPSANDBOX_FC_ROOTFS"),
 		StateDir:       os.Getenv("LOOPSANDBOX_FC_STATEDIR"),
-	})
+	}
+	if raw := os.Getenv("LOOPSANDBOX_FC_SNAPSHOT_KEY"); raw != "" {
+		key, err := hex.DecodeString(raw)
+		if err != nil || len(key) != secretbox.KeySize {
+			return nil, errors.New("LOOPSANDBOX_FC_SNAPSHOT_KEY: want 64 hexadecimal characters, such as the output of `openssl rand -hex 32`")
+		}
+		box, err := secretbox.New(key)
+		if err != nil {
+			return nil, fmt.Errorf("LOOPSANDBOX_FC_SNAPSHOT_KEY: %w", err)
+		}
+		cfg.SnapshotKey = box
+	} else {
+		slog.Warn("LOOPSANDBOX_FC_SNAPSHOT_KEY is not set: snapshots are sealed with a random key, and a named snapshot cannot be restored after this process restarts")
+	}
+	return New(cfg)
 }
 
 // Name implements runtime.Driver.
@@ -370,9 +412,6 @@ func killVM(v *vm) error {
 	}
 	if v.dir != "" {
 		_ = os.RemoveAll(v.dir)
-	}
-	if v.snapDir != "" { // fork mem-backend storage — remove with the VM (M13)
-		_ = os.RemoveAll(v.snapDir)
 	}
 	return nil
 }
