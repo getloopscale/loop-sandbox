@@ -26,7 +26,7 @@ WIRE = {
 
 
 def conn(api, **extra):
-    return {"api_key": "theo_live_k", "api_url": "https://api.test", "transport": api._transport, **extra}
+    return {"api_key": "loop_live_k", "api_url": "https://api.test", "transport": api._transport, **extra}
 
 
 def created(api, **extra):
@@ -35,7 +35,7 @@ def created(api, **extra):
 
 
 def test_create_reads_the_key_and_the_domain_from_the_environment(api, monkeypatch):
-    monkeypatch.setenv("LOOPSCALE_API_KEY", "theo_live_env")
+    monkeypatch.setenv("LOOPSCALE_API_KEY", "loop_live_env")
     monkeypatch.setenv("LOOPSCALE_DOMAIN", "app.staging.example")
     seen = []
 
@@ -48,7 +48,7 @@ def test_create_reads_the_key_and_the_domain_from_the_environment(api, monkeypat
 
     assert sandbox.sandbox_id == "sbx_1"
     assert seen[0][0] == "https://app.staging.example/v1/sandboxes"
-    assert seen[0][1]["Authorization"] == "Bearer theo_live_env"
+    assert seen[0][1]["Authorization"] == "Bearer loop_live_env"
 
 
 def test_create_without_a_key_says_which_variable_to_set(api, monkeypatch):
@@ -266,7 +266,7 @@ def test_files_refuse_a_path_that_only_looks_like_the_home_of_an_e2b_sandbox(api
 
 def test_create_refuses_an_address_without_tls_before_sending_the_key(api):
     with pytest.raises(InvalidArgumentException, match="https"):
-        Sandbox.create(api_key="theo_live_k", api_url="http://app.example.com", transport=api._transport)
+        Sandbox.create(api_key="loop_live_k", api_url="http://app.example.com", transport=api._transport)
     assert api.calls == []
 
 
@@ -274,14 +274,14 @@ def test_create_refuses_an_address_without_tls_before_sending_the_key(api):
 def test_create_accepts_an_address_of_this_machine_without_tls(api, api_url):
     api.answer(201, WIRE)
 
-    Sandbox.create(api_key="theo_live_k", api_url=api_url, transport=api._transport)
+    Sandbox.create(api_key="loop_live_k", api_url=api_url, transport=api._transport)
 
     assert len(api.calls) == 1
 
 
 def test_create_refuses_a_domain_that_carries_a_scheme_or_a_path(api):
     with pytest.raises(InvalidArgumentException):
-        Sandbox.create(api_key="theo_live_k", domain="http://app.example.com/x", transport=api._transport)
+        Sandbox.create(api_key="loop_live_k", domain="http://app.example.com/x", transport=api._transport)
     assert api.calls == []
 
 

@@ -3,7 +3,7 @@ import { AuthenticationError, CommandExitError, FileNotFoundError, InvalidArgume
 import type { FetchLike } from './http.js';
 import { Sandbox } from './sandbox.js';
 
-const API_KEY = 'theo_live_secret_do_not_leak';
+const API_KEY = 'loop_live_secret_do_not_leak';
 const BASE = 'https://app.test';
 
 interface Call {
