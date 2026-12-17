@@ -1,6 +1,6 @@
 name: supply-chain
 
-# Real supply-chain pipeline (M11): build → push to the registry → vulnerability scan (trivy) →
+# Real supply-chain pipeline (M11): build → vulnerability scan (trivy) → push to the registry →
 # SBOM → keyless signature + SBOM attestation (cosign/sigstore). Runs on develop pushes
 # and on release tags. The image is referenced by IMMUTABLE DIGEST for signing/attesting.
 on:
@@ -68,6 +68,42 @@ jobs:
             type=ref,event=branch
             type=semver,pattern={{version}}
 
+      # The image is built and scanned before anything is pushed: a scan after the push left a
+      # refused image under the sha- tag that preprod pins (#103).
+      - name: Build for the scan
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          load: true
+          tags: ${{ matrix.image }}:scan
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # scripts/image-scan.sh runs the binary, installed at a fixed version and verified against
+      # the checksum published with that release, on GitHub and on the forge alike.
+      - name: Install Trivy
+        env:
+          TRIVY_VERSION: "0.70.0"
+          TRIVY_SHA256: 8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9
+        run: |
+          set -euo pipefail
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 5 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/trivy-bin"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/trivy-bin" trivy
+          echo "${RUNNER_TEMP}/trivy-bin" >> "${GITHUB_PATH}"
+
+      # The policy of getloopscale/loop-runtime's publish gate and preprod preflight: a CRITICAL or
+      # HIGH vulnerability with a fix fails the job. .trivyignore lists the accepted CVEs.
+      - name: Vulnerability scan (trivy)
+        run: scripts/image-scan.sh "${SCAN_IMAGE}"
+        env:
+          SCAN_IMAGE: ${{ matrix.image }}:scan
+
+      # Same context, target and labels as the scanned build, so the layers come from the local
+      # cache and the pushed image is the scanned one.
       - name: Build and push (by digest)
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -77,37 +113,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-
-      # On the forge the action cannot install Trivy itself: its setup checks out a
-      # repository on github.com with the job token, and github.com refuses a forge token.
-      # The binary is installed here instead, at the version the action defaults to, and
-      # verified against the checksum published with that release.
-      - name: Install Trivy (forge)
-        if: ${{ vars.FORGE_HOST }}
-        env:
-          TRIVY_VERSION: "0.70.0"
-          TRIVY_SHA256: 8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9
-        run: |
-          set -euo pipefail
-          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
-          curl -fsSL -o "${RUNNER_TEMP}/${archive}" \
-            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
-          echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
-          mkdir -p "${RUNNER_TEMP}/trivy-bin"
-          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/trivy-bin" trivy
-          echo "${RUNNER_TEMP}/trivy-bin" >> "${GITHUB_PATH}"
-
-      # Scan the pushed image by digest. .trivyignore documents accepted CVEs; any OTHER
-      # HIGH/CRITICAL fails the build (exit-code 1).
-      - name: Vulnerability scan (trivy)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          skip-setup-trivy: ${{ vars.FORGE_HOST != '' }}
-          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          exit-code: "1"
-          trivyignores: .trivyignore
 
       - name: Generate SBOM (CycloneDX)
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0

@@ -137,6 +137,22 @@ jobs:
       - run: docker build --target firecracker-assets --tag loopsandbox-firecracker:check .
       - run: docker build --tag loopsandbox:check .
       - run: scripts/image-check.sh loopsandbox:check loopsandbox-firecracker:check
+      # The binary, at the version and checksum supply-chain.yml installs on the forge.
+      - name: Install Trivy
+        env:
+          TRIVY_VERSION: "0.70.0"
+          TRIVY_SHA256: 8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9
+        run: |
+          set -euo pipefail
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 5 -o "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/trivy-bin"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/trivy-bin" trivy
+          echo "${RUNNER_TEMP}/trivy-bin" >> "${GITHUB_PATH}"
+      # A fixed CRITICAL or HIGH CVE fails the pull request, before the image can be published (#103).
+      - run: scripts/image-scan.sh loopsandbox:check loopsandbox-firecracker:check
 
   integration:
     name: integration tests (PostgreSQL)

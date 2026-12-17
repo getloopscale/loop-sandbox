@@ -1,5 +1,5 @@
 # Trivy vulnerability allowlist — every entry needs a justification + a revisit trigger.
-# The CI supply-chain scan (.github/workflows/supply-chain.yml) reads this file. It is
+# scripts/image-scan.sh reads this file, in ci.yml and supply-chain.yml. It is
 # NOT a blanket mute: only the specific CVEs below are accepted, with reasons.
 
 # --- github.com/docker/docker (Moby client) — Docker ENGINE vulnerabilities -------------
