@@ -17,6 +17,21 @@ func fetchScript(u string) string {
 		"elif command -v curl >/dev/null 2>&1; then curl -fsS -o /dev/null -m 15 '" + u + "'; else exit 127; fi"
 }
 
+// verifiedFetchScript fetches url with a client that checks the server's
+// certificate when the image has one: curl, then Python, and busybox wget, which
+// does not verify, only when the image has neither.
+func verifiedFetchScript(u string) string {
+	return "if command -v curl >/dev/null 2>&1; then curl -fsS -o /dev/null -m 15 '" + u + "'; " +
+		"elif command -v python3 >/dev/null 2>&1; then python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=15)' '" + u + "'; " +
+		"elif command -v wget >/dev/null 2>&1; then wget -q -T 15 -O /dev/null '" + u + "'; else exit 127; fi"
+}
+
+// resolveScript resolves name with whichever tool the image has.
+func resolveScript(name string) string {
+	return "if command -v getent >/dev/null 2>&1; then getent ahostsv4 '" + name + "' | grep -q .; " +
+		"elif command -v nslookup >/dev/null 2>&1; then nslookup '" + name + "' >/dev/null; else exit 127; fi"
+}
+
 // apiURLsSeenFromHost returns the URLs of the API's readiness route that answer
 // from where the suite runs: the base URL, and when its host is a loopback
 // address, the same port at every other IPv4 address of this host. A sandbox

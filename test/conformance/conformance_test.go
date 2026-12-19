@@ -826,8 +826,9 @@ func TestNetworkDeniedByDefault(t *testing.T) {
 
 // The "network" capability: a sandbox has a network interface, reaches the public
 // internet unless its rules say otherwise, and never reaches a private address.
-// The cases reach example.com and example.org over HTTP with the wget of the
-// shell image, so the suite needs outbound internet where the driver runs.
+// The cases reach example.com and example.org over HTTP, and pypi.org over HTTPS,
+// with the tools of the shell image, so the suite needs outbound internet where
+// the driver runs.
 func TestNetwork(t *testing.T) {
 	type denial struct {
 		Destination string `json:"destination"`
@@ -893,6 +894,36 @@ func TestNetwork(t *testing.T) {
 			got := denials(t, apiKey, sb.ID)
 			if len(got) == 0 || got[len(got)-1].Host != "example.org" || got[len(got)-1].Reason == "" || got[len(got)-1].Time == "" {
 				t.Errorf("denials = %+v, want the last one to name example.org with a reason and a time", got)
+			}
+		},
+		"a_host_allowed_by_name_is_reached_over_https_and_nothing_else": func(t *testing.T) {
+			sb := newSandboxWith(t, map[string]any{"network": map[string]any{"allow_out": []string{"pypi.org"}, "deny_out": []string{"0.0.0.0/0"}}})
+
+			if res := sh(t, sb.ID, resolveScript("example.org")); res.ExitCode != 0 {
+				t.Errorf("a name outside allow_out does not resolve (exit %d): %s%s", res.ExitCode, res.Stdout, res.Stderr)
+			}
+			if res := sh(t, sb.ID, verifiedFetchScript("https://pypi.org/simple/pip/")); res.ExitCode != 0 {
+				t.Errorf("https://pypi.org/simple/pip/, which allow_out names, could not be fetched (exit %d): %s%s", res.ExitCode, res.Stdout, res.Stderr)
+			}
+			if fetch(t, sb.ID, "https://example.org/") {
+				t.Error("https://example.org/ was fetched, and allow_out names only pypi.org")
+			}
+			if fetch(t, sb.ID, "http://1.1.1.1/") {
+				t.Error("http://1.1.1.1/ was reached, and deny_out covers every address allow_out does not name")
+			}
+			hosts, destinations := map[string]bool{}, map[string]bool{}
+			for _, d := range denials(t, apiKey, sb.ID) {
+				hosts[d.Host] = true
+				destinations[d.Destination] = true
+				if d.Host == "pypi.org" {
+					t.Errorf("a connection to pypi.org was refused: %+v", d)
+				}
+			}
+			if !hosts["example.org"] {
+				t.Error("no denial names example.org")
+			}
+			if !destinations["1.1.1.1:80"] {
+				t.Error("no denial for 1.1.1.1:80")
 			}
 		},
 		"the_sandbox_reports_its_rules": func(t *testing.T) {
