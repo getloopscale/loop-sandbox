@@ -90,7 +90,7 @@ func (s *Service) StartProcess(ctx context.Context, actor Actor, sandboxID strin
 	info, err := pd.StartProcess(ctx, runtime.SandboxID(sandboxID), spec)
 	if err != nil {
 		if errors.Is(err, runtime.ErrInvalidRequest) {
-			return nil, &domain.ValidationError{Field: "cmd", Reason: "could not be started: " + err.Error()}
+			return nil, &domain.ValidationError{Field: "cmd", Reason: "could not be started: " + runtime.RefusalReason(err)}
 		}
 		return nil, s.mapProcessErr(err)
 	}

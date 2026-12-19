@@ -79,7 +79,11 @@ func (h *Handler) execStream(req *agentproto.Request, conn io.ReadWriter) error 
 		case errors.As(err, &ee):
 			exit = ee.ExitCode()
 		default:
-			return final(&agentproto.Response{Err: "exec: " + err.Error()})
+			failed := startFailure(err)
+			if werr := final(&agentproto.Response{Stream: "stderr", Data: failed.Stderr}); werr != nil {
+				return werr
+			}
+			return final(&agentproto.Response{ExitCode: failed.ExitCode})
 		}
 	}
 	return final(&agentproto.Response{ExitCode: exit})

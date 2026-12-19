@@ -131,11 +131,19 @@ func loadCapabilities() error {
 			Name      string `json:"name"`
 			Supported bool   `json:"supported"`
 		} `json:"capabilities"`
+		Images struct {
+			Supported bool `json:"supported"`
+		} `json:"images"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return fmt.Errorf("decode capabilities: %w", err)
 	}
 	driverName = body.Driver
+	// A runtime that boots its own root filesystem refuses a create that names an
+	// image, so the suite leaves "image" out there.
+	if !body.Images.Supported {
+		shellImage, pythonImage, browserImage = "", "", ""
+	}
 	for _, c := range body.Capabilities {
 		supported[c.Name] = c.Supported
 	}

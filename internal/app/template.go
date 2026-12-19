@@ -120,6 +120,9 @@ func (s *Service) createFromTemplate(ctx context.Context, actor Actor, templateI
 	if path, ok := builtRootfsPath(t.ImageRef); ok {
 		return s.createSandbox(ctx, actor, "", path, "", ttl, attrs)
 	}
+	if err := s.checkImage("template", templateID, t.ImageRef); err != nil {
+		return nil, err
+	}
 	return s.createSandbox(ctx, actor, t.ImageRef, "", "", ttl, attrs)
 }
 

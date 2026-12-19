@@ -15,14 +15,19 @@ All notable changes to this project are recorded in this file. The format follow
 - The `firecracker` driver can keep paused sandboxes and named snapshots in S3. With `LOOPSANDBOX_FC_SNAPSHOT_BUCKET` set, the sealed files go to the bucket, a paused sandbox keeps none on the node, and a restore fetches a snapshot the node no longer has. Credentials come from the AWS SDK default chain, such as IRSA or EKS Pod Identity, never from a static key. The Helm chart sets the bucket from `firecracker.snapshotStore` and can create the API's service account with an IRSA role annotation (`serviceAccount`). (#93)
 - The image `ghcr.io/getloopscale/loopsandbox-firecracker` holds what the `firecracker` driver boots microVMs from: firecracker, the jailer, the guest kernel and a root filesystem with the sandbox agent. It has the same tags as `loopsandbox`. With `firecracker.assetsImage` the Helm chart copies the files into the API's pod, so the node needs nothing but KVM. (#99, #100)
 - The Helm chart sets how the API authenticates its callers (`auth`), reads the key that seals tenants' secrets from a Secret (`secretsKey`), can expose the API through an Ingress (`ingress`), and can keep the bundled PostgreSQL on a volume (`postgres.storage`). Each develop build publishes the chart to `oci://ghcr.io/getloopscale/charts/loopsandbox`. (#99, #100)
+- `GET /v1/capabilities` reports which images the deployment runs, under `images`: `supported` is false when the runtime boots its own root filesystem, as the `firecracker` driver does, and `allowed` lists the images of the `container` driver's catalog. (#107)
 
 ### Changed
 
+- **BREAKING:** on the `firecracker` driver, `POST /v1/sandboxes` with an `image`, or with a template that is an image such as `python`, answers 400 and says to leave it out. The driver boots its own root filesystem, so it used to accept the image, ignore it and create a sandbox without the image's programs. A template built for the driver still works. (#107)
 - The Helm chart runs the `firecracker` driver. With `driver: firecracker` it renders one API replica that runs the worker loops itself, pinned to the nodes in `firecracker.nodeSelector` and tolerating the taint of a dedicated node group, with `/dev/kvm` from the node or from a device plugin, the Firecracker assets from `firecracker.assetsHostPath`, the snapshot key from a Secret and its state on a PersistentVolumeClaim. Every microVM runs under the jailer, and the pod uses no Docker socket. The render now fails with a message that names the missing value instead of refusing the driver. (#83)
 - **BREAKING:** the `firecracker` driver no longer starts as root without `LOOPSANDBOX_FC_JAILER`, because its VMs would run as root and an escape from one VMM would be root on the node. Set the jailer, or run the API as a user that can open `/dev/kvm`. (#79)
 
 ### Fixed
 
+- On the `firecracker` driver, a command whose program does not exist answered 400 "invalid argument". It is now a result, as on the `container` driver: exit code 127 with the reason on stderr, or 126 when the program cannot be run. The root filesystem has to be rebuilt with `make fc-rootfs`. (#107)
+- A request the runtime refused answered 400 with the fixed text "invalid argument". The answer now carries the runtime's reason, such as `a microVM has one volume slot, 2 volumes requested`. (#107)
+- An image outside the `container` driver's catalog is refused before the sandbox is recorded, and the answer lists the images the deployment runs. (#107)
 - The published image has `mkfs.ext4` and `e2fsck`. Without them the `firecracker` driver could not create a volume or finish a template build. (#98, #100)
 
 ### Security

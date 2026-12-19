@@ -79,6 +79,16 @@ echo "$c $m"`)
 				t.Errorf("GET reports cpu_count %d and memory_mb %d, want 2 and 1024", got.CPUCount, got.MemoryMB)
 			}
 		},
+		"an_image_the_deployment_does_not_run_is_refused_with_the_reason": func(t *testing.T) {
+			const image = "registry.invalid/lsb-not-run:1"
+
+			resp := call(t, apiKey, http.MethodPost, "/v1/sandboxes", map[string]any{"image": image, "ttl_seconds": 60}).
+				want(t, http.StatusBadRequest, "create a sandbox with an image the deployment does not run")
+
+			if !strings.Contains(string(resp.body), image) {
+				t.Errorf("answer = %s, want the refusal to name the image", resp.body)
+			}
+		},
 		"a_size_beyond_the_limits_is_refused": func(t *testing.T) {
 			call(t, apiKey, http.MethodPost, "/v1/sandboxes", map[string]any{"image": shellImage, "cpu_count": 100000}).
 				want(t, http.StatusBadRequest, "create a sandbox with 100000 vCPUs")
@@ -255,6 +265,18 @@ func TestExec(t *testing.T) {
 
 			if res.Stdout != "from-exec/kept" {
 				t.Errorf("stdout = %q, want from-exec/kept", res.Stdout)
+			}
+		},
+		"a_program_that_does_not_exist_is_a_result_with_exit_127": func(t *testing.T) {
+			sb := newSandbox(t, shellImage)
+
+			res := execIn(t, sb.ID, map[string]any{"cmd": []string{"lsb-no-such-program", "arg"}})
+
+			if res.ExitCode != 127 {
+				t.Errorf("exit = %d, want 127", res.ExitCode)
+			}
+			if !strings.Contains(res.Stdout+res.Stderr, "lsb-no-such-program") {
+				t.Errorf("stdout %q, stderr %q: want the reason naming the program", res.Stdout, res.Stderr)
 			}
 		},
 		"returns_stdout_and_exit_code_zero": func(t *testing.T) {

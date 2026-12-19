@@ -141,6 +141,39 @@ func TestFirecracker_exec_missing_file_and_nonzero_exit(t *testing.T) {
 	}
 }
 
+// A program the guest does not have is a command result, as on the container
+// driver: exit 127 with the reason on stderr. It used to come back as an
+// ErrInvalidRequest that the API answered with a bare 400.
+func TestFirecracker_missing_program_is_exit_127(t *testing.T) {
+	d := testDriver(t)
+	ctx := context.Background()
+	if _, err := d.Create(ctx, runtime.CreateRequest{SandboxID: "fc-noprog"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	req := runtime.ExecRequest{Cmd: []string{"lsb-no-such-program", "arg"}}
+
+	res, err := d.Exec(ctx, "fc-noprog", req)
+	if err != nil {
+		t.Fatalf("Exec returned Go error: %v", err)
+	}
+	if res.ExitCode != 127 || !strings.Contains(string(res.Stderr), "lsb-no-such-program") {
+		t.Errorf("Exec = exit %d stderr %q, want 127 and the reason naming the program", res.ExitCode, res.Stderr)
+	}
+
+	var stderr bytes.Buffer
+	streamed, err := d.ExecStream(ctx, "fc-noprog", req, func(c runtime.StreamChunk) {
+		if c.Stream == "stderr" {
+			stderr.Write(c.Data)
+		}
+	})
+	if err != nil {
+		t.Fatalf("ExecStream returned Go error: %v", err)
+	}
+	if streamed.ExitCode != 127 || !strings.Contains(stderr.String(), "lsb-no-such-program") {
+		t.Errorf("ExecStream = exit %d stderr %q, want 127 and the reason naming the program", streamed.ExitCode, stderr.String())
+	}
+}
+
 func TestFirecracker_warmpool_restore_is_ready(t *testing.T) {
 	d := testDriver(t)
 	ctx := context.Background()

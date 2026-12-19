@@ -1,5 +1,7 @@
 package runtime
 
+import "slices"
+
 // Capability names one thing a sandbox runtime can do beyond the lifecycle. The set
 // is the vocabulary of GET /v1/capabilities and of the conformance suite: a client
 // asks which capabilities the active driver supports instead of discovering a 501.
@@ -121,4 +123,33 @@ type ProcessLocal interface {
 func IsProcessLocal(d Driver) bool {
 	pl, ok := d.(ProcessLocal)
 	return ok && pl.ProcessLocal()
+}
+
+// ImagePolicy says which OCI images a driver runs.
+type ImagePolicy struct {
+	// Supported is false for a driver that boots a root filesystem of its own,
+	// the configured one or a template built for it, and runs no OCI image.
+	Supported bool
+	// Allowed lists the images Create accepts when Supported is true. Nil means
+	// any image.
+	Allowed []string
+}
+
+// ImageDriver is an optional Driver interface for a driver that limits the images
+// it runs. A driver without it runs any image.
+type ImageDriver interface {
+	Images() ImagePolicy
+}
+
+// ImagesOf returns the image policy of d.
+func ImagesOf(d Driver) ImagePolicy {
+	if id, ok := d.(ImageDriver); ok {
+		return id.Images()
+	}
+	return ImagePolicy{Supported: true}
+}
+
+// Accepts reports whether a driver with this policy runs image.
+func (p ImagePolicy) Accepts(image string) bool {
+	return p.Supported && (p.Allowed == nil || slices.Contains(p.Allowed, image))
 }

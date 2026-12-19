@@ -23,3 +23,15 @@ var (
 	// maps it to 503 (a transient, retriable condition), never a 500.
 	ErrNoCapacity = errors.New("no node has capacity")
 )
+
+// RefusedError is a request the runtime refused, with a reason written for the
+// caller, such as "a microVM has one volume slot". The API layer answers 400 with
+// the reason; errors.Is(err, ErrInvalidArgument) holds.
+type RefusedError struct {
+	Reason string
+}
+
+func (e *RefusedError) Error() string { return "invalid argument: " + e.Reason }
+
+// Is makes errors.Is(err, ErrInvalidArgument) hold for a RefusedError.
+func (e *RefusedError) Is(target error) bool { return target == ErrInvalidArgument }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/containerd/errdefs"
@@ -142,6 +143,17 @@ func verifyHost(ctx context.Context, cli *client.Client) (apparmor string, err e
 
 // Name implements runtime.Driver.
 func (d *Driver) Name() string { return "container" }
+
+// Images implements runtime.ImageDriver: the allow-list, default image included,
+// in sorted order.
+func (d *Driver) Images() runtime.ImagePolicy {
+	allowed := make([]string, 0, len(d.allowed))
+	for img := range d.allowed {
+		allowed = append(allowed, img)
+	}
+	slices.Sort(allowed)
+	return runtime.ImagePolicy{Supported: true, Allowed: allowed}
+}
 
 func containerName(id runtime.SandboxID) string { return namePrefix + string(id) }
 
