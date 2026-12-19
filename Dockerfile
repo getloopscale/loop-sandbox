@@ -19,7 +19,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -mod=vendor -trimpath -ldflags="-s -w" -o 
 # with this commit's sandbox agent. The chart copies them to the API's pod
 # (firecracker.assetsImage). Build it with --target firecracker-assets.
 FROM debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS assets
-RUN apt-get update -q && apt-get install -qy --no-install-recommends e2fsprogs && rm -rf /var/lib/apt/lists/*
+# ca-certificates is the trust store fc-rootfs.sh copies into the guest, whose base image has none.
+RUN apt-get update -q && apt-get install -qy --no-install-recommends e2fsprogs ca-certificates && rm -rf /var/lib/apt/lists/*
 ENV LOOPSANDBOX_FC_DIR=/assets
 ADD --checksum=sha256:36112969952b0e34fadcfca769d48a55dc22cbba99af17e02bd0e24fc35adc77 \
     https://github.com/firecracker-microvm/firecracker/releases/download/v1.10.1/firecracker-v1.10.1-x86_64.tgz /tmp/firecracker.tgz
@@ -32,7 +33,8 @@ COPY scripts/fc-rootfs.sh /src/scripts/
 RUN tar -xzf /tmp/firecracker.tgz -C /tmp && \
     install -m 0755 /tmp/release-v1.10.1-x86_64/firecracker-v1.10.1-x86_64 /assets/firecracker && \
     install -m 0755 /tmp/release-v1.10.1-x86_64/jailer-v1.10.1-x86_64 /assets/jailer && \
-    LSB_AGENT_BIN=/out/lsb-agent bash /src/scripts/fc-rootfs.sh /tmp/rootfs.ext4 /assets/rootfs-lsb.ext4
+    LSB_AGENT_BIN=/out/lsb-agent LSB_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+      bash /src/scripts/fc-rootfs.sh /tmp/rootfs.ext4 /assets/rootfs-lsb.ext4
 
 FROM busybox:1.37-musl@sha256:76e21d467a658d1a75691e72c2d0c093473635a8ae3a8eb4f7bd5b26954d5f7f AS firecracker-assets
 COPY --from=assets /assets/ /assets/
