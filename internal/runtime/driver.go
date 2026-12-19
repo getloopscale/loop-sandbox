@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -484,4 +485,10 @@ type BrowserDriver interface {
 // read until EOF.
 type PTYDriver interface {
 	OpenPTY(ctx context.Context, id SandboxID, cmd []string) (PTY, error)
+}
+
+// RefusalReason is the message of err, a refusal that wraps ErrInvalidRequest,
+// without the sentinel's own text: what the driver wrote for the caller.
+func RefusalReason(err error) string {
+	return strings.ReplaceAll(err.Error(), ErrInvalidRequest.Error()+": ", "")
 }

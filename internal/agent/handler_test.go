@@ -2,6 +2,9 @@ package agent_test
 
 import (
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/getloopscale/loop-sandbox/internal/agent"
@@ -198,5 +201,42 @@ func TestAgent_exec_output_truncated_at_cap(t *testing.T) {
 	}
 	if len(r.Stdout) != 8<<20 {
 		t.Errorf("stdout len = %d, want %d (8 MiB cap)", len(r.Stdout), 8<<20)
+	}
+}
+
+// A program that cannot start is a command result, the way a shell reports it:
+// 127 when there is no such program, 126 when it exists and cannot be run, with
+// the reason on stderr. Before, the agent answered an error that the host turned
+// into a 400 "invalid argument" with no reason.
+func TestAgent_exec_program_that_cannot_start_is_a_result(t *testing.T) {
+	root := t.TempDir()
+	notExecutable := filepath.Join(root, "data.txt")
+	if err := os.WriteFile(notExecutable, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name     string
+		cmd      string
+		wantExit int
+	}{
+		{"missing_from_path", "lsb-no-such-program", 127},
+		{"missing_absolute_path", "/lsb/no/such/program", 127},
+		{"not_executable", notExecutable, 126},
+	}
+	conn := serveConn(t, root)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := roundTrip(t, conn, &agentproto.Request{Op: agentproto.OpExec, Cmd: []string{tc.cmd, "arg"}})
+
+			if r.Err != "" {
+				t.Fatalf("Err = %q, want a command result", r.Err)
+			}
+			if r.ExitCode != tc.wantExit {
+				t.Errorf("exit = %d, want %d", r.ExitCode, tc.wantExit)
+			}
+			if !strings.Contains(string(r.Stderr), tc.cmd) {
+				t.Errorf("stderr = %q, want the reason naming %q", r.Stderr, tc.cmd)
+			}
+		})
 	}
 }

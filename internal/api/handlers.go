@@ -315,6 +315,7 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	var secretGone *app.SecretUnavailableError
 	var liveLimit *app.LiveSandboxLimitError
 	var pull *runtime.ImagePullError
+	var refused *domain.RefusedError
 	switch {
 	case errors.As(err, &pull):
 		// The cause goes to the log; the caller gets the image and whether a retry
@@ -328,6 +329,9 @@ func writeDomainError(w http.ResponseWriter, err error) {
 			writeError(w, http.StatusServiceUnavailable, "image_pull_failed",
 				fmt.Sprintf("the sandbox image %q could not be pulled; try again later", pull.Image))
 		}
+	case errors.As(err, &refused):
+		// The runtime wrote the reason for the caller.
+		writeError(w, http.StatusBadRequest, "invalid_request", refused.Reason)
 	case errors.As(err, &invalid):
 		// A validation message is written for the caller and names the field.
 		writeError(w, http.StatusBadRequest, "invalid_request", invalid.Error())

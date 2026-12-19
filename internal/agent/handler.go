@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,11 +191,10 @@ func (h *Handler) exec(req *agentproto.Request) *agentproto.Response {
 	exit := 0
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			exit = ee.ExitCode()
-		} else {
-			return &agentproto.Response{Err: "exec: " + err.Error()}
+		if !errors.As(err, &ee) {
+			return startFailure(err)
 		}
+		exit = ee.ExitCode()
 	}
 	return &agentproto.Response{
 		ExitCode:  exit,
@@ -202,6 +202,24 @@ func (h *Handler) exec(req *agentproto.Request) *agentproto.Response {
 		Stderr:    errb.Bytes(),
 		Truncated: out.truncated || errb.truncated,
 	}
+}
+
+// Exit codes of a command that could not start, the ones a POSIX shell uses.
+const (
+	exitCannotExecute = 126
+	exitNotFound      = 127
+)
+
+// startFailure is the result of a command whose program could not start: 127
+// when there is no such program, 126 when it exists and cannot be run, with the
+// reason on stderr. The caller ran a command and gets its outcome, as from a
+// shell or the container runtime, not an error about the request.
+func startFailure(err error) *agentproto.Response {
+	code := exitCannotExecute
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		code = exitNotFound
+	}
+	return &agentproto.Response{ExitCode: code, Stderr: []byte(err.Error() + "\n")}
 }
 
 func (h *Handler) write(req *agentproto.Request) *agentproto.Response {

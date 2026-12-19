@@ -270,9 +270,19 @@ func NewFromEnv() (*Driver, error) {
 // Name implements runtime.Driver.
 func (d *Driver) Name() string { return "firecracker" }
 
+// Images implements runtime.ImageDriver: a microVM boots the configured root
+// filesystem, or the one of a template built for this driver, and runs no image.
+func (d *Driver) Images() runtime.ImagePolicy { return runtime.ImagePolicy{Supported: false} }
+
 // Create provisions a microVM. If a warm pool is enabled and non-empty it pops a
 // pre-restored VM (fast path); otherwise it cold-boots one.
 func (d *Driver) Create(ctx context.Context, req runtime.CreateRequest) (*runtime.Sandbox, error) {
+	// A microVM boots a root filesystem, never an OCI image. Booting the default
+	// one for a request that named an image would hand the caller a sandbox
+	// without the image's programs.
+	if req.Image != "" && req.RootfsImage == "" {
+		return nil, fmt.Errorf("%w: %q: a microVM boots its own root filesystem and runs no image", runtime.ErrImageNotAllowed, req.Image)
+	}
 	// A boot-time volume OR a template rootfs forces a cold boot (a warm-pool VM has neither).
 	if len(req.Volumes) > 1 {
 		return nil, fmt.Errorf("%w: a microVM has one volume slot, %d volumes requested", runtime.ErrInvalidRequest, len(req.Volumes))

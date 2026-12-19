@@ -105,13 +105,16 @@ func TestExecStreamOfAnEmptyCommandIsAnError(t *testing.T) {
 	}
 }
 
-func TestExecStreamOfAMissingBinaryIsAnError(t *testing.T) {
+func TestExecStreamOfAMissingBinaryPathEndsWithExit127(t *testing.T) {
 	conn := serveConn(t, t.TempDir())
 
 	frames := streamExec(t, conn, &agentproto.Request{Cmd: []string{"/no/such/binary"}})
 
-	if last := frames[len(frames)-1].resp; !strings.HasPrefix(last.Err, "exec: ") {
-		t.Errorf("final frame = %+v, want an exec error", last)
+	if last := frames[len(frames)-1].resp; last.ExitCode != 127 || last.Err != "" {
+		t.Errorf("final frame = %+v, want exit 127 and no error", last)
+	}
+	if !strings.Contains(output(frames, "stderr"), "/no/such/binary") {
+		t.Errorf("stderr = %q, want the reason naming the binary", output(frames, "stderr"))
 	}
 }
 
@@ -159,5 +162,19 @@ func TestExecStreamKillsTheCommandAndItsChildrenWhenTheHostHangsUp(t *testing.T)
 			t.Fatalf("after the hang-up: shell alive=%v, child alive=%v; want both killed", alive(shell), alive(child))
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestExecStreamOfAMissingProgramEndsWithExit127AndTheReasonOnStderr(t *testing.T) {
+	conn := serveConn(t, t.TempDir())
+
+	frames := streamExec(t, conn, &agentproto.Request{Cmd: []string{"lsb-no-such-program"}})
+
+	last := frames[len(frames)-1].resp
+	if last.ExitCode != 127 || last.Err != "" {
+		t.Errorf("final frame = %+v, want exit 127 and no error", last)
+	}
+	if !strings.Contains(output(frames, "stderr"), "lsb-no-such-program") {
+		t.Errorf("stderr = %q, want the reason naming the program", output(frames, "stderr"))
 	}
 }

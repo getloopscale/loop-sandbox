@@ -121,6 +121,15 @@ With the `container` driver a sandbox can only use an image from the built-in te
 `busybox:latest`, `python:3.12-slim`, `node:20-slim`, `jupyter/scipy-notebook:latest` and
 `browserless/chrome:latest`. `GET /v1/templates` returns the list.
 
+The `firecracker` driver runs no image. A microVM boots the root filesystem in
+`LOOPSANDBOX_FC_ROOTFS`, or the one of a template built with `sandboxctl template build`, so a
+create that names an `image`, or a template that is an image, answers 400. Leave `image` out there.
+`GET /v1/capabilities` tells the two apart before a create: `images.supported` is false on
+`firecracker`, and on `container` `images.allowed` lists the catalog.
+
+A command whose program cannot start is a result, not an error: exit code 127 when there is no such
+program and 126 when it cannot be run, with the reason in the output.
+
 The catalog also has templates whose images this repository builds, in `templates/Dockerfile`. Their
 names are the ones of the e2b templates:
 

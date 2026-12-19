@@ -377,7 +377,8 @@ func (s *Service) mapRuntimeErr(err error) error {
 	case errors.Is(err, runtime.ErrFileNotFound), errors.Is(err, runtime.ErrSandboxNotFound):
 		return fmt.Errorf("%w: %v", domain.ErrNotFound, err)
 	case errors.Is(err, runtime.ErrInvalidRequest):
-		return fmt.Errorf("%w: %v", domain.ErrInvalidArgument, err)
+		// The driver wrote the reason for the caller; it is the answer's message.
+		return &domain.RefusedError{Reason: runtime.RefusalReason(err)}
 	case errors.Is(err, runtime.ErrTimeout):
 		return fmt.Errorf("%w: %v", domain.ErrTimeout, err)
 	case errors.Is(err, runtime.ErrFileExists):
@@ -435,6 +436,11 @@ func (s *Service) createSandbox(ctx context.Context, actor Actor, image, rootfsI
 		cell := s.router.CellFor(actor.TenantID)
 		tracing.SetCell(ctx, cell)
 		s.obs.CellRouted(cell)
+	}
+	if rootfsImage == "" && image != "" {
+		if err := s.checkImage("image", image, image); err != nil {
+			return nil, err
+		}
 	}
 	now := s.clock.Now()
 	// Plan-quota gate BEFORE any work: an over-cap tenant gets 402, not a sandbox.
@@ -501,7 +507,7 @@ func (s *Service) createSandbox(ctx context.Context, actor Actor, image, rootfsI
 		}
 		// Any other policy/validation refusal of the runtime is a client error too.
 		if errors.Is(err, runtime.ErrInvalidRequest) {
-			return nil, fmt.Errorf("%w: %v", domain.ErrInvalidArgument, err)
+			return nil, &domain.RefusedError{Reason: runtime.RefusalReason(err)}
 		}
 		return nil, fmt.Errorf("driver create: %w", err)
 	}
