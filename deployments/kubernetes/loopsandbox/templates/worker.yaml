@@ -16,6 +16,9 @@ spec:
       labels:
         app: {{ .Release.Name }}-worker
     spec:
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       containers:
         - name: worker
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"

@@ -17,6 +17,9 @@ spec:
       labels:
         app: {{ .Release.Name }}-nats
     spec:
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       containers:
         - name: nats
           image: {{ .Values.nats.image }}

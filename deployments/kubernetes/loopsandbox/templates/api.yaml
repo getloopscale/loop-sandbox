@@ -20,6 +20,9 @@ spec:
       labels:
         app: {{ .Release.Name }}-api
     spec:
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       {{- with (include "loopsandbox.serviceAccountName" .) }}
       serviceAccountName: {{ . }}
       {{- end }}
