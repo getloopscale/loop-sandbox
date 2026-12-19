@@ -219,5 +219,30 @@ out="$(helm template x "$CHART" --set postgres.password="$PW" --set postgres.sto
 expect "postgres.storage.size: the data is on a claim, and the old pod goes before the new one" "$out" \
   '^kind: PersistentVolumeClaim' 'storage: 5Gi' 'claimName: x-postgres-data' 'name: PGDATA' 'type: Recreate'
 
+# The PriorityClass of every pod. On a cluster where other workloads preempt lower priority
+# pods, the platform names a class above theirs, and each pod the chart renders must carry it.
+pods() { grep -cE '^kind: (Deployment|StatefulSet|DaemonSet|Job|CronJob)$' <<<"$1"; }
+classed() { grep -cE '^ +priorityClassName: "?platform-critical"?$' <<<"$1"; }
+for setup in "container" "firecracker" "container-nats"; do
+  case "$setup" in
+  container) args=(--set driver=container --set postgres.password="$PW") ;;
+  firecracker) args=("${FC[@]}") ;;
+  container-nats) args=(--set driver=container --set postgres.password="$PW" --set nats.enabled=true) ;;
+  esac
+  out="$(helm template x "$CHART" "${args[@]}" --set priorityClassName=platform-critical 2>&1)" ||
+    { ko "priorityClassName renders ($setup)"; echo "$out"; continue; }
+  if [ "$(pods "$out")" -gt 0 ] && [ "$(pods "$out")" -eq "$(classed "$out")" ]; then
+    ok "priorityClassName: all $(pods "$out") pods of the $setup setup run at the class"
+  else
+    ko "priorityClassName: $(classed "$out") of $(pods "$out") pods of the $setup setup run at the class"
+  fi
+done
+out="$(render container)"
+if grep -q 'priorityClassName' <<<"$out"; then
+  ko "no priorityClassName by default"
+else
+  ok "no priorityClassName by default"
+fi
+
 echo "chart-check: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

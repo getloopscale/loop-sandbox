@@ -55,6 +55,9 @@ spec:
       labels:
         app: {{ .Release.Name }}-postgres
     spec:
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       # 70 is the postgres group of the alpine image. With it the key file is root:70 0640,
       # which PostgreSQL accepts for a key owned by root.
       securityContext:

@@ -124,3 +124,8 @@ externalDatabase:
 nats:
   enabled: true
   image: nats:2.10-alpine
+
+# The PriorityClass of every pod the chart renders. On a cluster where other workloads run at a
+# class that preempts lower priority pods, name one above theirs, so they cannot evict the API
+# or its database. Empty runs the pods at the cluster's default priority.
+priorityClassName: ""
