@@ -25,6 +25,7 @@ All notable changes to this project are recorded in this file. The format follow
 
 ### Fixed
 
+- On the `firecracker` driver, no program in a sandbox could verify a TLS certificate: the root filesystem had no CA certificates, so `curl https://...`, Python's `urllib` and `git clone https://...` failed even when the sandbox's rules allowed the host. `pip` worked only because it carries its own bundle. The root filesystem now holds the public CA bundle at `/etc/ssl/certs/ca-certificates.crt`, and OpenSSL's `/usr/lib/ssl/cert.pem` points at it. `scripts/fc-rootfs.sh` takes the bundle from `LSB_CA_BUNDLE`, by default the build host's, and the root filesystem has to be rebuilt with `make fc-rootfs`. (#80)
 - On the `firecracker` driver, a command whose program does not exist answered 400 "invalid argument". It is now a result, as on the `container` driver: exit code 127 with the reason on stderr, or 126 when the program cannot be run. The root filesystem has to be rebuilt with `make fc-rootfs`. (#107)
 - A request the runtime refused answered 400 with the fixed text "invalid argument". The answer now carries the runtime's reason, such as `a microVM has one volume slot, 2 volumes requested`. (#107)
 - An image outside the `container` driver's catalog is refused before the sandbox is recorded, and the answer lists the images the deployment runs. (#107)

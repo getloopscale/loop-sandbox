@@ -188,3 +188,85 @@ func waitReach(t *testing.T, d *Driver, id runtime.SandboxID, url string) bool {
 	}
 	return false
 }
+
+// run executes a shell script in the sandbox and returns its exit code and output.
+func run(t *testing.T, d *Driver, id runtime.SandboxID, script string) (int, string) {
+	t.Helper()
+	res, err := d.Exec(context.Background(), id, runtime.ExecRequest{Cmd: []string{"sh", "-c", script}})
+	if err != nil {
+		t.Fatalf("exec %q: %v", script, err)
+	}
+	return res.ExitCode, string(res.Stdout) + string(res.Stderr)
+}
+
+// urlopen is how a Python program in the sandbox fetches a URL: the standard
+// library verifies the server's certificate against the guest's trust store.
+func urlopen(url string) string {
+	return fmt.Sprintf(`python3 -c 'import urllib.request; urllib.request.urlopen(%q, timeout=15)'`, url)
+}
+
+// A sandbox limited to one host by name reaches it over HTTPS with the
+// certificate verified, and nothing else: not another host, not a raw address
+// outside the rules. Name resolution keeps working for every name.
+func TestFirecracker_network_allows_a_host_by_name_over_https_and_nothing_else(t *testing.T) {
+	d := networkDriver(t)
+	ctx := context.Background()
+	if _, err := d.Create(ctx, runtime.CreateRequest{SandboxID: "net-h", TenantID: "a", AllowOut: []string{"pypi.org"}, DenyOut: []string{"0.0.0.0/0"}}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if code, out := run(t, d, "net-h", "getent ahostsv4 example.org"); code != 0 || strings.TrimSpace(out) == "" {
+		t.Errorf("a name outside allow_out does not resolve (exit %d): %s", code, out)
+	}
+	if code, out := run(t, d, "net-h", urlopen("https://pypi.org/simple/pip/")); code != 0 {
+		t.Errorf("python could not fetch https://pypi.org/simple/pip/, which allow_out names (exit %d): %s", code, out)
+	}
+	if code, out := run(t, d, "net-h", "curl -fsS -o /dev/null -m 15 https://pypi.org/simple/pip/"); code != 0 {
+		t.Errorf("curl could not fetch https://pypi.org/simple/pip/, which allow_out names (exit %d): %s", code, out)
+	}
+	if code, _ := run(t, d, "net-h", urlopen("https://example.org/")); code == 0 {
+		t.Error("https://example.org/ was fetched, and allow_out names only pypi.org")
+	}
+	if code, _ := run(t, d, "net-h", "curl -s -o /dev/null -m 8 http://1.1.1.1/"); code == 0 {
+		t.Error("http://1.1.1.1/ was reached, and deny_out covers every address allow_out does not name")
+	}
+
+	denials, err := d.NetworkDenials(ctx, "net-h", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts, destinations := map[string]bool{}, map[string]bool{}
+	for _, dn := range denials {
+		hosts[dn.Host] = true
+		destinations[dn.Destination] = true
+	}
+	if !hosts["example.org"] {
+		t.Errorf("no denial names example.org: %+v", denials)
+	}
+	if !destinations["1.1.1.1:80"] {
+		t.Errorf("no denial for 1.1.1.1:80: %+v", denials)
+	}
+	for _, dn := range denials {
+		if dn.Host == "pypi.org" {
+			t.Errorf("a connection to pypi.org was refused: %+v", dn)
+		}
+	}
+}
+
+// The guest trusts the public web PKI, so a program that verifies certificates,
+// as curl and Python do by default, can use HTTPS.
+func TestFirecracker_network_guest_verifies_public_certificates(t *testing.T) {
+	d := networkDriver(t)
+	ctx := context.Background()
+	if _, err := d.Create(ctx, runtime.CreateRequest{SandboxID: "net-t", TenantID: "a"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	for _, script := range []string{
+		"curl -fsS -o /dev/null -m 15 https://example.com/",
+		urlopen("https://example.com/"),
+	} {
+		if code, out := run(t, d, "net-t", script); code != 0 {
+			t.Errorf("%s: exit %d: %s", script, code, out)
+		}
+	}
+}
